@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="su.msk.nlx2.challengebot.repository.ProgramParticipantRepository">
+    <resultMap id="programParticipant" type="su.msk.nlx2.challengebot.model.ProgramParticipant" autoMapping="false">
+        <id property="id" column="id"/>
+        <result property="joinedAt" column="joined_at" typeHandler="su.msk.nlx2.challengebot.repository.type.SqliteTemporalTypeHandler$DateTime"/>
+        <result property="active" column="active"/>
+        <association property="program" column="program_id"
+                     select="su.msk.nlx2.challengebot.repository.ProgramRepository.findById" fetchType="eager"/>
+        <association property="user" column="user_id" select="su.msk.nlx2.challengebot.repository.UserRepository.findById" fetchType="eager"/>
+    </resultMap>
+
+    <select id="findActiveUsers" resultMap="su.msk.nlx2.challengebot.repository.UserRepository.tgUser">
+        SELECT u.* FROM program_participant pp
+        JOIN tg_user u ON u.id = pp.user_id
+        WHERE pp.program_id = #{programId} AND pp.active = 1
+        ORDER BY pp.id
+    </select>
+
+    <sql id="activeParticipationFilter">
+        FROM program_participant pp
+        JOIN tg_user u ON u.id = pp.user_id
+        JOIN program p ON p.id = pp.program_id
+        WHERE u.tg_id = #{tgUserId} AND pp.active = 1 AND p.status IN (
+            <foreach collection="statuses" item="status" separator=",">
+                #{status}
+            </foreach>
+        )
+    </sql>
+
+    <select id="findByUser_TgIdAndActiveTrueAndProgram_StatusIn" resultMap="programParticipant">
+        SELECT pp.*
+        <include refid="activeParticipationFilter"/>
+    </select>
+
+    <select id="findByProgram_IdAndUser_Id" resultMap="programParticipant">
+        SELECT * FROM program_participant
+        WHERE program_id = #{programId} AND user_id = #{userId}
+    </select>
+
+    <select id="existsByUser_TgIdAndActiveTrueAndProgram_StatusIn" resultType="boolean">
+        SELECT EXISTS (
+            SELECT 1
+            <include refid="activeParticipationFilter"/>
+        )
+    </select>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
+        INSERT INTO program_participant (joined_at, active, program_id, user_id)
+        VALUES (
+            #{joinedAt,typeHandler=su.msk.nlx2.challengebot.repository.type.SqliteTemporalTypeHandler$DateTime},
+            #{active},
+            #{program.id},
+            #{user.id}
+        )
+    </insert>
+
+    <update id="update">
+        UPDATE program_participant
+        SET joined_at = #{joinedAt,typeHandler=su.msk.nlx2.challengebot.repository.type.SqliteTemporalTypeHandler$DateTime},
+            active = #{active},
+            program_id = #{program.id},
+            user_id = #{user.id}
+        WHERE id = #{id}
+    </update>
+
+    <delete id="deleteByProgram_Id">
+        DELETE FROM program_participant
+        WHERE program_id = #{programId}
+    </delete>
+</mapper>

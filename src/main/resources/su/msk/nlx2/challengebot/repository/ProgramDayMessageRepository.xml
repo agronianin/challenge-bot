@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="su.msk.nlx2.challengebot.repository.ProgramDayMessageRepository">
+    <resultMap id="programDayMessage" type="su.msk.nlx2.challengebot.model.ProgramDayMessage" autoMapping="false">
+        <id property="id" column="id"/>
+        <result property="tgChatId" column="tg_chat_id"/>
+        <result property="messageId" column="message_id"/>
+        <result property="createdAt" column="created_at" typeHandler="su.msk.nlx2.challengebot.repository.type.SqliteTemporalTypeHandler$DateTime"/>
+        <association property="programDay" column="program_day_id"
+                     select="su.msk.nlx2.challengebot.repository.ProgramDayRepository.findById" fetchType="eager"/>
+    </resultMap>
+
+    <select id="findByProgramDay_IdOrderById" resultMap="programDayMessage">
+        SELECT * FROM program_day_message
+        WHERE program_day_id = #{programDayId}
+        ORDER BY id
+    </select>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
+        INSERT INTO program_day_message (tg_chat_id, message_id, created_at, program_day_id)
+        VALUES (
+            #{tgChatId},
+            #{messageId},
+            #{createdAt,typeHandler=su.msk.nlx2.challengebot.repository.type.SqliteTemporalTypeHandler$DateTime},
+            #{programDay.id}
+        )
+    </insert>
+
+    <delete id="deleteByProgramDay_Id">
+        DELETE FROM program_day_message
+        WHERE program_day_id = #{programDayId}
+    </delete>
+
+    <delete id="deleteByProgramDay_Program_Id">
+        DELETE FROM program_day_message
+        WHERE program_day_id IN (SELECT id FROM program_day WHERE program_id = #{programId})
+    </delete>
+</mapper>

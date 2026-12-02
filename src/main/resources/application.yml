@@ -13,17 +13,12 @@ challenge:
 
 spring:
   datasource:
-    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/challenge}
-    username: ${DB_USER:challenge}
-    password: ${DB_PASSWORD:challenge}
-  jpa:
-    hibernate:
-      ddl-auto: validate
-    properties:
-      hibernate:
-        format_sql: true
-        jdbc:
-          time_zone: UTC
+    url: jdbc:sqlite:${SQLITE_PATH:./.local/data/challenge.sqlite}
+
+mybatis:
+  configuration:
+    map-underscore-to-camel-case: true
+    log-impl: org.apache.ibatis.logging.nologging.NoLoggingImpl
 
 logging:
   file:

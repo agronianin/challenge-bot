@@ -4,22 +4,19 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import su.msk.nlx2.challengebot.config.BotProperties;
 import su.msk.nlx2.challengebot.model.DayExercise;
 import su.msk.nlx2.challengebot.model.Exercise;
 import su.msk.nlx2.challengebot.model.Program;
 import su.msk.nlx2.challengebot.model.ProgramDay;
 import su.msk.nlx2.challengebot.model.ProgramDayMessage;
-import su.msk.nlx2.challengebot.model.ProgramParticipant;
 import su.msk.nlx2.challengebot.model.TgUser;
 import su.msk.nlx2.challengebot.model.bot.SentMessageInfo;
 import su.msk.nlx2.challengebot.model.type.ProgramActionResult;
@@ -41,6 +38,7 @@ public class DailyRunner {
     private static final String DAY_STATUS_PLANNED = "planned";
     private static final String DAY_STATUS_PUBLISHED = "published";
 
+    private final TransactionTemplate transactions;
     private final ProgramRepository programRepository;
     private final ProgramDayRepository programDayRepository;
     private final DayExerciseRepository dayExerciseRepository;
@@ -55,19 +53,20 @@ public class DailyRunner {
     private final ChallengeKeyboardFactory challengeKeyboardFactory;
 
     @Scheduled(fixedDelayString = "${challenge.scheduler.publish-check-delay-ms:60000}")
-    @Transactional
     public void publishDueDays() {
         for (Program program : programRepository.findByStatusIn(PUBLISHABLE_PROGRAM_STATUSES)) {
-            publishDueDay(program);
+            try {
+                publishDueDay(program);
+            } catch (RuntimeException e) {
+                log.error("Daily publication failed for program {}", program.getId(), e);
+            }
         }
     }
 
-    @Transactional
     public void runDaily(Integer programId) {
         programRepository.findById(programId).ifPresent(this::publishDueDay);
     }
 
-    @Transactional
     public boolean sendCurrentPublishedDayToUser(Integer programId, TgUser user, Locale locale) {
         Program program = programRepository.findById(programId).orElse(null);
         if (program == null) {
@@ -87,8 +86,7 @@ public class DailyRunner {
         return true;
     }
 
-    @Transactional
-    public ProgramActionResult republishLastPublishedDay(Integer programId) {
+    public synchronized ProgramActionResult republishLastPublishedDay(Integer programId) {
         if (!programRepository.existsById(programId)) {
             return ProgramActionResult.NOT_FOUND;
         }
@@ -105,7 +103,7 @@ public class DailyRunner {
         return ProgramActionResult.SUCCESS;
     }
 
-    private void publishDueDay(Program program) {
+    private synchronized void publishDueDay(Program program) {
         ZoneId zoneId = resolveZoneId(program);
         ZonedDateTime now = ZonedDateTime.now(zoneId);
         LocalDate today = now.toLocalDate();
@@ -117,30 +115,35 @@ public class DailyRunner {
         if (day == null || !DAY_STATUS_PLANNED.equals(day.getStatus())) {
             return;
         }
-        if (isRestDay(day)) {
-            sendGroupRestDay(day);
-            day.setStatus(DAY_STATUS_PUBLISHED);
-            programDayRepository.save(day);
-            activateScheduledProgram(program);
-            sendPersonalRestDayToParticipants(day);
-            return;
-        }
-        List<DayExercise> dayExercises = getOrCreateDayExercises(day);
-        if (dayExercises.isEmpty()) {
+        boolean rest = isRestDay(day);
+        List<DayExercise> exercises = rest ? List.of() : transactions.execute(status -> getOrCreateDayExercises(day));
+        if (!rest && exercises.isEmpty()) {
             log.warn("No exercises selected for programId={}, dayId={}", program.getId(), day.getId());
             return;
         }
-        sendGroupDay(day, dayExercises);
-        day.setStatus(DAY_STATUS_PUBLISHED);
-        programDayRepository.save(day);
-        activateScheduledProgram(program);
-        sendPersonalDayToParticipants(day, dayExercises);
-    }
-
-    private void activateScheduledProgram(Program program) {
-        if (program.getStatus() == ProgramStatus.SCHEDULED) {
-            program.setStatus(ProgramStatus.ACTIVE);
-            programRepository.save(program);
+        // После частичной отправки в Telegram могли остаться сообщения предыдущей попытки.
+        deleteGroupMessages(day);
+        if (rest) {
+            sendGroupRestDay(day);
+        } else {
+            sendGroupDay(day, exercises);
+        }
+        transactions.executeWithoutResult(status -> {
+            day.setStatus(DAY_STATUS_PUBLISHED);
+            programDayRepository.save(day);
+            programRepository.activateIfScheduled(program.getId());
+        });
+        for (TgUser user : programParticipantRepository.findActiveUsers(program.getId())) {
+            Locale locale = botMessages.resolveLocale(user, null);
+            try {
+                if (rest) {
+                    sendPersonalRestDay(day, user, locale);
+                } else {
+                    sendPersonalDay(day, exercises, user, locale);
+                }
+            } catch (RuntimeException e) {
+                log.warn("Personal assignment delivery failed for day {}", day.getId());
+            }
         }
     }
 
@@ -158,8 +161,8 @@ public class DailyRunner {
                 exerciseRepository.findAll(),
                 day.getProgram().getTypesPerDay(),
                 day.getProgram().getExercisesPerDay(),
-                previousDayTypeNames(day),
-                previousExerciseIds(day)
+                dayExerciseRepository.previousDayTypes(day.getProgram().getId(), day.getDayIndex()),
+                dayExerciseRepository.previousExerciseIds(day.getProgram().getId(), day.getDayIndex())
         );
         List<DayExercise> dayExercises = selectedExercises.stream()
                 .map(exercise -> createDayExercise(day, exercise))
@@ -191,7 +194,7 @@ public class DailyRunner {
             saveGroupMessage(day, sentMessage);
             if (sentMessage.fileId() != null && !sentMessage.fileId().equals(exercise.getFileId())) {
                 exercise.setFileId(sentMessage.fileId());
-                exerciseRepository.save(exercise);
+                exerciseRepository.updateFileId(exercise);
             }
         }
         saveGroupMessage(day, messageSender.sendTextWithResult(
@@ -212,22 +215,12 @@ public class DailyRunner {
         ));
     }
 
-    private void sendPersonalDayToParticipants(ProgramDay day, List<DayExercise> dayExercises) {
-        for (ProgramParticipant participant : programParticipantRepository.findByProgram_IdAndActiveTrue(day.getProgram().getId())) {
-            Locale locale = botMessages.resolveLocale(participant.getUser(), null);
-            sendPersonalDay(day, dayExercises, participant.getUser(), locale);
-        }
-    }
-
-    private void sendPersonalRestDayToParticipants(ProgramDay day) {
-        for (ProgramParticipant participant : programParticipantRepository.findByProgram_IdAndActiveTrue(day.getProgram().getId())) {
-            Locale locale = botMessages.resolveLocale(participant.getUser(), null);
-            sendPersonalRestDay(day, participant.getUser(), locale);
-        }
-    }
-
     private void sendPersonalDay(ProgramDay day, List<DayExercise> dayExercises, TgUser user, Locale locale) {
-        messageSender.sendText(user.getTgId(), botMessages.text(locale, "challenge.daily.private.header", day.getDayIndex()));
+        messageSender.sendText(
+                user.getTgId(),
+                botMessages.text(locale, "challenge.daily.private.header", day.getDayIndex()),
+                challengeKeyboardFactory.completeDayKeyboard(locale, day.getId())
+        );
         for (DayExercise dayExercise : dayExercises) {
             messageSender.sendVideo(user.getTgId(), dayExercise.getExercise(), personalExerciseCaption(dayExercise, user, locale));
         }
@@ -240,7 +233,7 @@ public class DailyRunner {
 
     private void saveGroupMessage(ProgramDay day, SentMessageInfo sentMessage) {
         if (sentMessage.messageId() == null) {
-            return;
+            throw new IllegalStateException("Telegram did not confirm group publication for day " + day.getId());
         }
         ProgramDayMessage dayMessage = new ProgramDayMessage();
         dayMessage.setProgramDay(day);
@@ -282,30 +275,6 @@ public class DailyRunner {
                 repsUnit,
                 comment
         );
-    }
-
-    private Set<String> previousDayTypeNames(ProgramDay day) {
-        return programDayRepository.findByProgram_Id(day.getProgram().getId()).stream()
-                .filter(programDay -> programDay.getDayIndex() == day.getDayIndex() - 1)
-                .findFirst()
-                .map(programDay -> dayExerciseRepository.findByProgramDay_IdOrderById(programDay.getId()).stream()
-                        .flatMap(dayExercise -> dayExercise.getExercise().getTypes().stream())
-                        .map(type -> type.getName())
-                        .collect(java.util.stream.Collectors.toSet()))
-                .orElse(Set.of());
-    }
-
-    private Set<Integer> previousExerciseIds(ProgramDay day) {
-        Set<Integer> exerciseIds = new HashSet<>();
-        for (ProgramDay programDay : programDayRepository.findByProgram_Id(day.getProgram().getId())) {
-            if (programDay.getDayIndex() >= day.getDayIndex()) {
-                continue;
-            }
-            dayExerciseRepository.findByProgramDay_IdOrderById(programDay.getId()).stream()
-                    .map(dayExercise -> dayExercise.getExercise().getId())
-                    .forEach(exerciseIds::add);
-        }
-        return exerciseIds;
     }
 
     private ZoneId resolveZoneId(Program program) {

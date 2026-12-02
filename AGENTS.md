@@ -14,6 +14,6 @@
 - Перед изменением поведения — затронутые сценарии [Promt.md](Promt.md) и состояние [Status.md](Status.md); обновляй их по результату. Навигацию поддерживай в [README.md](README.md), команды и эксплуатацию описывай в [scripts/README.md](scripts/README.md), восстановление — в [HANDOFF.md](HANDOFF.md), без дублирования.
 - Перед изучением, изменением или сборкой Java-кода — [src/main/java/AGENTS.md](src/main/java/AGENTS.md); перед Telegram-flow дополнительно — [правила bot-слоя](src/main/java/su/msk/nlx2/challengebot/service/bot/AGENTS.md).
 - Перед планированием, написанием или запуском тестов — [src/test/AGENTS.md](src/test/AGENTS.md).
-- Перед изменением схемы, миграциями или их проверкой — [db/liquibase/AGENTS.md](db/liquibase/AGENTS.md).
+- Перед изменением схемы, миграциями или их проверкой — [db/AGENTS.md](db/AGENTS.md).
 - Перед изменением или запуском эксплуатационных скриптов, контейнеров и runtime-конфигурации — [scripts/AGENTS.md](scripts/AGENTS.md).
 - Перед чтением, записью или переносом приватных данных — [docs/PRIVATE-DATA.md](docs/PRIVATE-DATA.md); перед каталогом упражнений, CSV и видео — [datasets/AGENTS.md](datasets/AGENTS.md) и [datasets/README.md](datasets/README.md).

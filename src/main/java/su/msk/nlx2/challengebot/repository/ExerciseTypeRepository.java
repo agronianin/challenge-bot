@@ -1,9 +1,17 @@
 package su.msk.nlx2.challengebot.repository;
 
-import su.msk.nlx2.challengebot.model.ExerciseType;
 import java.util.Optional;
-import org.springframework.data.jpa.repository.JpaRepository;
+import org.apache.ibatis.annotations.Mapper;
+import su.msk.nlx2.challengebot.model.ExerciseType;
 
-public interface ExerciseTypeRepository extends JpaRepository<ExerciseType, String> {
+@Mapper
+public interface ExerciseTypeRepository {
     Optional<ExerciseType> findByName(String name);
+
+    default ExerciseType save(ExerciseType exerciseType) {
+        insertIfAbsent(exerciseType);
+        return exerciseType;
+    }
+
+    void insertIfAbsent(ExerciseType exerciseType);
 }

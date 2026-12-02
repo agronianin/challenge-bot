@@ -2,14 +2,39 @@ package su.msk.nlx2.challengebot.repository;
 
 import java.util.List;
 import java.util.Optional;
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.query.Param;
+import org.apache.ibatis.annotations.Mapper;
+import org.springframework.transaction.annotation.Transactional;
 import su.msk.nlx2.challengebot.model.Exercise;
 
-public interface ExerciseRepository extends JpaRepository<Exercise, Integer> {
-    @Query("select distinct e from Exercise e join e.types g where g.name in :typeNames")
-    List<Exercise> findByTypeNames(@Param("typeNames") List<String> typeNames);
+@Mapper
+public interface ExerciseRepository {
+    List<Exercise> findAll();
+
+    Optional<Exercise> findById(Integer id);
 
     Optional<Exercise> findByName(String name);
+
+    @Transactional
+    default Exercise save(Exercise exercise) {
+        if (exercise.getId() == null) {
+            insert(exercise);
+        } else {
+            update(exercise);
+            deleteTypeLinks(exercise.getId());
+        }
+        if (!exercise.getTypes().isEmpty()) {
+            insertTypeLinks(exercise);
+        }
+        return exercise;
+    }
+
+    void insert(Exercise exercise);
+
+    void update(Exercise exercise);
+
+    void updateFileId(Exercise exercise);
+
+    void deleteTypeLinks(Integer exerciseId);
+
+    void insertTypeLinks(Exercise exercise);
 }

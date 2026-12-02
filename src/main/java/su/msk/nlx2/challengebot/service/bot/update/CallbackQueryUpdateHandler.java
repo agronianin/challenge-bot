@@ -11,6 +11,7 @@ import su.msk.nlx2.challengebot.model.TgUser;
 import su.msk.nlx2.challengebot.model.bot.ChallengeJoinResult;
 import su.msk.nlx2.challengebot.model.type.ChallengeJoinStatus;
 import su.msk.nlx2.challengebot.model.type.ProgramActionResult;
+import su.msk.nlx2.challengebot.repository.CompletionRepository;
 import su.msk.nlx2.challengebot.service.BotMessages;
 import su.msk.nlx2.challengebot.service.ChallengeAdminService;
 import su.msk.nlx2.challengebot.service.ChallengeParticipationService;
@@ -31,6 +32,7 @@ import su.msk.nlx2.challengebot.service.bot.keyboard.UserKeyboardFactory;
 @RequiredArgsConstructor
 public class CallbackQueryUpdateHandler {
     private final TelegramBot bot;
+    private final CompletionRepository completionRepository;
     private final BotMessages botMessages;
     private final UserService userService;
     private final UserReminderService userReminderService;
@@ -66,6 +68,17 @@ public class CallbackQueryUpdateHandler {
         }
         if (data.startsWith(UserKeyboardFactory.DELETE_REMINDER_CALLBACK_PREFIX)) {
             handleDeleteReminderCallback(callbackQuery, user);
+            return;
+        }
+        if (privateChatId != null && privateChatId.equals(user.getTgId()) && data.startsWith(ChallengeKeyboardFactory.COMPLETE_DAY_CALLBACK_PREFIX)) {
+            Integer dayId = parseId(data, ChallengeKeyboardFactory.COMPLETE_DAY_CALLBACK_PREFIX);
+            String key = "challenge.complete.unavailable";
+            if (dayId != null && completionRepository.markCompleted(dayId, user.getId()) > 0) {
+                key = "challenge.complete.saved";
+            } else if (dayId != null && completionRepository.existsCompleted(dayId, user.getId())) {
+                key = "challenge.complete.already";
+            }
+            bot.execute(new AnswerCallbackQuery(callbackQuery.id()).text(botMessages.text(user.getLocale(), key)));
             return;
         }
         if (data.startsWith(ChallengeKeyboardFactory.JOIN_CHALLENGE_CALLBACK_PREFIX)) {

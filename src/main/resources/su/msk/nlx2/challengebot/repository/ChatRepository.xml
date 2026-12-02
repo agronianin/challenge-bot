@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="su.msk.nlx2.challengebot.repository.ChatRepository">
+    <resultMap id="chat" type="su.msk.nlx2.challengebot.model.Chat" autoMapping="false">
+        <id property="tgChatId" column="tg_chat_id"/>
+        <result property="title" column="title"/>
+    </resultMap>
+
+    <select id="findByTgChatId" resultMap="chat">
+        SELECT * FROM chat
+        WHERE tg_chat_id = #{tgChatId}
+    </select>
+
+    <insert id="upsert">
+        INSERT INTO chat (tg_chat_id, title)
+        VALUES (#{tgChatId}, #{title})
+        ON CONFLICT(tg_chat_id) DO UPDATE SET title = excluded.title
+    </insert>
+</mapper>

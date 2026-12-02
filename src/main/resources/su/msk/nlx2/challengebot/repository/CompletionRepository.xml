@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="su.msk.nlx2.challengebot.repository.CompletionRepository">
+    <insert id="markCompleted">
+        INSERT INTO completion (program_day_id, user_id, completed_at, is_completed)
+        SELECT d.id, pp.user_id, strftime('%Y-%m-%dT%H:%M:%f', 'now', 'localtime'), 1
+        FROM program_day d
+        JOIN program p ON p.id = d.program_id
+        JOIN program_participant pp ON pp.program_id = p.id AND pp.user_id = #{userId}
+        WHERE d.id = #{dayId}
+          AND d.status = 'published'
+          AND pp.active = 1
+          AND (p.rest_day_frequency = 0 OR d.day_index % (p.rest_day_frequency + 1) != 0)
+          AND EXISTS (SELECT 1 FROM day_exercise de WHERE de.program_day_id = d.id)
+        ON CONFLICT(program_day_id, user_id) DO NOTHING
+    </insert>
+
+    <select id="existsCompleted" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM completion
+                       WHERE program_day_id = #{dayId} AND user_id = #{userId} AND is_completed = 1)
+    </select>
+
+    <delete id="deleteByProgramDay_Program_Id">
+        DELETE FROM completion
+        WHERE program_day_id IN (SELECT id FROM program_day WHERE program_id = #{programId})
+    </delete>
+</mapper>

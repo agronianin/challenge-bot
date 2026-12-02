@@ -1,9 +1,25 @@
 package su.msk.nlx2.challengebot.repository;
 
-import su.msk.nlx2.challengebot.model.TgUser;
 import java.util.Optional;
-import org.springframework.data.jpa.repository.JpaRepository;
+import org.apache.ibatis.annotations.Mapper;
+import su.msk.nlx2.challengebot.model.TgUser;
 
-public interface UserRepository extends JpaRepository<TgUser, Integer> {
+@Mapper
+public interface UserRepository {
+    Optional<TgUser> findById(Integer id);
+
     Optional<TgUser> findByTgId(Long tgId);
+
+    default TgUser save(TgUser tgUser) {
+        if (tgUser.getId() == null) {
+            insert(tgUser);
+        } else {
+            update(tgUser);
+        }
+        return tgUser;
+    }
+
+    void insert(TgUser tgUser);
+
+    void update(TgUser tgUser);
 }

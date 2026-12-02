@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="su.msk.nlx2.challengebot.repository.ProgramRepository">
+    <resultMap id="program" type="su.msk.nlx2.challengebot.model.Program" autoMapping="false">
+        <id property="id" column="id"/>
+        <result property="daysTotal" column="days_total"/>
+        <result property="startDate" column="start_date" typeHandler="su.msk.nlx2.challengebot.repository.type.SqliteTemporalTypeHandler$Date"/>
+        <result property="postTime" column="post_time"/>
+        <result property="timezone" column="timezone"/>
+        <result property="status" column="status"/>
+        <result property="exercisesPerDay" column="exercises_per_day"/>
+        <result property="typesPerDay" column="types_per_day"/>
+        <result property="restDayFrequency" column="rest_day_frequency"/>
+        <association property="chat" column="chat_tg_id"
+                     select="su.msk.nlx2.challengebot.repository.ChatRepository.findByTgChatId" fetchType="eager"/>
+    </resultMap>
+
+    <sql id="statusValues">
+        (
+        <foreach collection="statuses" item="status" separator=",">
+            #{status}
+        </foreach>
+        )
+    </sql>
+
+    <select id="findById" resultMap="program">
+        SELECT * FROM program
+        WHERE id = #{id}
+    </select>
+
+    <select id="existsById" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM program WHERE id = #{id})
+    </select>
+
+    <select id="findByStatusIn" resultMap="program">
+        SELECT * FROM program
+        WHERE status IN <include refid="statusValues"/>
+    </select>
+
+    <select id="findByStatusInOrderByStartDateDescIdDesc" resultMap="program">
+        SELECT * FROM program
+        WHERE status IN <include refid="statusValues"/>
+        ORDER BY start_date DESC, id DESC
+    </select>
+
+    <select id="existsByChat_TgChatIdAndStatusIn" resultType="boolean">
+        SELECT EXISTS (
+            SELECT 1 FROM program
+            WHERE chat_tg_id = #{tgChatId} AND status IN <include refid="statusValues"/>
+        )
+    </select>
+
+    <update id="activateIfScheduled">
+        UPDATE program SET status = 'ACTIVE'
+        WHERE id = #{programId} AND status = 'SCHEDULED'
+    </update>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
+        INSERT INTO program (days_total, start_date, post_time, timezone, status, exercises_per_day, types_per_day, rest_day_frequency, chat_tg_id)
+        VALUES (
+            #{daysTotal},
+            #{startDate,typeHandler=su.msk.nlx2.challengebot.repository.type.SqliteTemporalTypeHandler$Date},
+            #{postTime},
+            #{timezone},
+            #{status},
+            #{exercisesPerDay},
+            #{typesPerDay},
+            #{restDayFrequency},
+            #{chat.tgChatId}
+        )
+    </insert>
+
+    <update id="update">
+        UPDATE program
+        SET days_total = #{daysTotal},
+            start_date = #{startDate,typeHandler=su.msk.nlx2.challengebot.repository.type.SqliteTemporalTypeHandler$Date},
+            post_time = #{postTime},
+            timezone = #{timezone},
+            status = #{status},
+            exercises_per_day = #{exercisesPerDay},
+            types_per_day = #{typesPerDay},
+            rest_day_frequency = #{restDayFrequency},
+            chat_tg_id = #{chat.tgChatId}
+        WHERE id = #{id}
+    </update>
+
+    <delete id="delete">
+        DELETE FROM program
+        WHERE id = #{id}
+    </delete>
+</mapper>

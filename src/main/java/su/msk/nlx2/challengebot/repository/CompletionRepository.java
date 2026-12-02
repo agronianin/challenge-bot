@@ -1,8 +1,13 @@
 package su.msk.nlx2.challengebot.repository;
 
-import su.msk.nlx2.challengebot.model.Completion;
-import org.springframework.data.jpa.repository.JpaRepository;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
 
-public interface CompletionRepository extends JpaRepository<Completion, Integer> {
+@Mapper
+public interface CompletionRepository {
+    int markCompleted(@Param("dayId") Integer dayId, @Param("userId") Integer userId);
+
+    boolean existsCompleted(@Param("dayId") Integer dayId, @Param("userId") Integer userId);
+
     void deleteByProgramDay_Program_Id(Integer programId);
 }

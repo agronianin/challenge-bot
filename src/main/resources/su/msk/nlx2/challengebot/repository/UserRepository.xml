@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="su.msk.nlx2.challengebot.repository.UserRepository">
+    <resultMap id="tgUser" type="su.msk.nlx2.challengebot.model.TgUser" autoMapping="false">
+        <id property="id" column="id"/>
+        <result property="tgId" column="tg_id"/>
+        <result property="name" column="name"/>
+        <result property="localeCode" column="locale"/>
+        <result property="maxPullUps" column="max_pull_ups"/>
+        <result property="role" column="role"/>
+    </resultMap>
+
+    <select id="findById" resultMap="tgUser">
+        SELECT * FROM tg_user
+        WHERE id = #{id}
+    </select>
+
+    <select id="findByTgId" resultMap="tgUser">
+        SELECT * FROM tg_user
+        WHERE tg_id = #{tgId}
+    </select>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
+        INSERT INTO tg_user (tg_id, name, locale, max_pull_ups, role)
+        VALUES (#{tgId}, #{name}, #{localeCode}, #{maxPullUps}, #{role})
+    </insert>
+
+    <update id="update">
+        UPDATE tg_user
+        SET tg_id = #{tgId}, name = #{name}, locale = #{localeCode}, max_pull_ups = #{maxPullUps}, role = #{role}
+        WHERE id = #{id}
+    </update>
+</mapper>

@@ -3,7 +3,7 @@
 .env
 .env.*
 !.env.example
-config/
+/config/
 logs/
 examples/
 *.mp4

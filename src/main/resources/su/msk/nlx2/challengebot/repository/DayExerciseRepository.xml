@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="su.msk.nlx2.challengebot.repository.DayExerciseRepository">
+    <resultMap id="dayExercise" type="su.msk.nlx2.challengebot.model.DayExercise" autoMapping="false">
+        <id property="id" column="id"/>
+        <result property="reps" column="reps"/>
+        <association property="programDay" column="program_day_id"
+                     select="su.msk.nlx2.challengebot.repository.ProgramDayRepository.findById" fetchType="eager"/>
+        <association property="exercise" column="exercise_id"
+                     select="su.msk.nlx2.challengebot.repository.ExerciseRepository.findById" fetchType="eager"/>
+    </resultMap>
+
+    <select id="findByProgramDay_IdOrderById" resultMap="dayExercise">
+        SELECT * FROM day_exercise
+        WHERE program_day_id = #{programDayId}
+        ORDER BY id
+    </select>
+
+    <select id="previousExerciseIds" resultType="int">
+        SELECT DISTINCT e.exercise_id
+        FROM program_day d
+        JOIN day_exercise e ON e.program_day_id = d.id
+        WHERE d.program_id = #{programId} AND d.day_index &lt; #{dayIndex}
+    </select>
+
+    <select id="previousDayTypes" resultType="string">
+        SELECT DISTINCT link.type_name
+        FROM program_day d
+        JOIN day_exercise e ON e.program_day_id = d.id
+        JOIN exercise_type_link link ON link.exercise_id = e.exercise_id
+        WHERE d.program_id = #{programId} AND d.day_index = #{dayIndex} - 1
+    </select>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
+        INSERT INTO day_exercise (reps, program_day_id, exercise_id)
+        VALUES (#{reps}, #{programDay.id}, #{exercise.id})
+    </insert>
+
+    <delete id="deleteByProgramDay_Program_Id">
+        DELETE FROM day_exercise
+        WHERE program_day_id IN (SELECT id FROM program_day WHERE program_id = #{programId})
+    </delete>
+</mapper>

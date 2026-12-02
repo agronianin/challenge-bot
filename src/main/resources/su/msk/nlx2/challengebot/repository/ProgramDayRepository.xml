@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="su.msk.nlx2.challengebot.repository.ProgramDayRepository">
+    <resultMap id="programDay" type="su.msk.nlx2.challengebot.model.ProgramDay" autoMapping="false">
+        <id property="id" column="id"/>
+        <result property="dayIndex" column="day_index"/>
+        <result property="date" column="date" typeHandler="su.msk.nlx2.challengebot.repository.type.SqliteTemporalTypeHandler$Date"/>
+        <result property="status" column="status"/>
+        <association property="program" column="program_id"
+                     select="su.msk.nlx2.challengebot.repository.ProgramRepository.findById" fetchType="eager"/>
+    </resultMap>
+
+    <select id="findById" resultMap="programDay">
+        SELECT * FROM program_day
+        WHERE id = #{id}
+    </select>
+
+    <select id="findByProgram_IdAndDate" resultMap="programDay">
+        SELECT * FROM program_day
+        WHERE program_id = #{programId} AND date = #{date,typeHandler=su.msk.nlx2.challengebot.repository.type.SqliteTemporalTypeHandler$Date}
+    </select>
+
+    <select id="findByProgram_IdAndDateAndStatus" resultMap="programDay">
+        SELECT * FROM program_day
+        WHERE program_id = #{programId} AND date = #{date,typeHandler=su.msk.nlx2.challengebot.repository.type.SqliteTemporalTypeHandler$Date}
+          AND status = #{status}
+    </select>
+
+    <select id="findFirstByProgram_IdAndStatusOrderByDayIndexDesc" resultMap="programDay">
+        SELECT * FROM program_day
+        WHERE program_id = #{programId} AND status = #{status}
+        ORDER BY day_index DESC LIMIT 1
+    </select>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
+        INSERT INTO program_day (day_index, date, status, program_id)
+        VALUES (#{dayIndex}, #{date,typeHandler=su.msk.nlx2.challengebot.repository.type.SqliteTemporalTypeHandler$Date}, #{status}, #{program.id})
+    </insert>
+
+    <update id="update">
+        UPDATE program_day
+        SET day_index = #{dayIndex},
+            date = #{date,typeHandler=su.msk.nlx2.challengebot.repository.type.SqliteTemporalTypeHandler$Date},
+            status = #{status},
+            program_id = #{program.id}
+        WHERE id = #{id}
+    </update>
+
+    <delete id="deleteByProgram_Id">
+        DELETE FROM program_day
+        WHERE program_id = #{programId}
+    </delete>
+</mapper>

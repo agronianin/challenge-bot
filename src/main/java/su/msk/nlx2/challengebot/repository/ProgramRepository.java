@@ -2,15 +2,38 @@ package su.msk.nlx2.challengebot.repository;
 
 import java.util.Collection;
 import java.util.List;
-import org.springframework.data.jpa.repository.JpaRepository;
+import java.util.Optional;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
 import su.msk.nlx2.challengebot.model.Program;
 import su.msk.nlx2.challengebot.model.type.ProgramStatus;
 
-public interface ProgramRepository extends JpaRepository<Program, Integer> {
+@Mapper
+public interface ProgramRepository {
+    Optional<Program> findById(Integer id);
 
-    List<Program> findByStatusIn(Collection<ProgramStatus> statuses);
+    boolean existsById(Integer id);
 
-    List<Program> findByStatusInOrderByStartDateDescIdDesc(Collection<ProgramStatus> statuses);
+    List<Program> findByStatusIn(@Param("statuses") Collection<ProgramStatus> statuses);
 
-    boolean existsByChat_TgChatIdAndStatusIn(Long tgChatId, Collection<ProgramStatus> statuses);
+    List<Program> findByStatusInOrderByStartDateDescIdDesc(@Param("statuses") Collection<ProgramStatus> statuses);
+
+    boolean existsByChat_TgChatIdAndStatusIn(@Param("tgChatId") Long tgChatId, @Param("statuses") Collection<ProgramStatus> statuses);
+
+    int activateIfScheduled(Integer programId);
+
+    void delete(Program program);
+
+    default Program save(Program program) {
+        if (program.getId() == null) {
+            insert(program);
+        } else {
+            update(program);
+        }
+        return program;
+    }
+
+    void insert(Program program);
+
+    void update(Program program);
 }

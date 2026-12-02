@@ -5,9 +5,12 @@ import com.pengrad.telegrambot.model.Document;
 import com.pengrad.telegrambot.request.GetFile;
 import com.pengrad.telegrambot.response.GetFileResponse;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Locale;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -18,17 +21,6 @@ public class TelegramDocumentService {
     private final TelegramBot bot;
 
     public Path downloadToTempFile(Document document, String tempFilePrefix) {
-        try {
-            byte[] content = download(document);
-            Path tempFile = Files.createTempFile(tempFilePrefix, resolveFileSuffix(document.fileName()));
-            Files.write(tempFile, content);
-            return tempFile;
-        } catch (IOException e) {
-            throw new UncheckedIOException("Не удалось сохранить временный файл документа.", e);
-        }
-    }
-
-    private byte[] download(Document document) {
         if (document == null || document.fileId() == null || document.fileId().isBlank()) {
             throw new IllegalArgumentException("Document fileId is missing.");
         }
@@ -37,7 +29,14 @@ public class TelegramDocumentService {
             throw new IllegalStateException("Не удалось получить файл из Telegram.");
         }
         try {
-            return bot.getFileContent(response.file());
+            Path tempFile = Files.createTempFile(tempFilePrefix, resolveFileSuffix(document.fileName()));
+            try (InputStream input = URI.create(bot.getFullFilePath(response.file())).toURL().openStream()) {
+                Files.copy(input, tempFile, StandardCopyOption.REPLACE_EXISTING);
+                return tempFile;
+            } catch (IOException | RuntimeException e) {
+                Files.deleteIfExists(tempFile);
+                throw e;
+            }
         } catch (IOException e) {
             throw new UncheckedIOException("Не удалось скачать файл из Telegram.", e);
         }

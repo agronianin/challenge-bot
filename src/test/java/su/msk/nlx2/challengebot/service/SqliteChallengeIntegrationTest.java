@@ -1,0 +1,400 @@
+package su.msk.nlx2.challengebot.service;
+
+import com.pengrad.telegrambot.model.request.InlineKeyboardMarkup;
+import com.pengrad.telegrambot.model.request.Keyboard;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.ZoneOffset;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
+import org.mybatis.spring.annotation.MapperScan;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.sqlite.SQLiteErrorCode;
+import org.sqlite.SQLiteException;
+import su.msk.nlx2.challengebot.config.BotProperties;
+import su.msk.nlx2.challengebot.config.LocalizationConfig;
+import su.msk.nlx2.challengebot.config.LocalizationProperties;
+import su.msk.nlx2.challengebot.config.SqliteConfiguration;
+import su.msk.nlx2.challengebot.model.Chat;
+import su.msk.nlx2.challengebot.model.DayExercise;
+import su.msk.nlx2.challengebot.model.Exercise;
+import su.msk.nlx2.challengebot.model.ExerciseType;
+import su.msk.nlx2.challengebot.model.Program;
+import su.msk.nlx2.challengebot.model.ProgramDay;
+import su.msk.nlx2.challengebot.model.ProgramParticipant;
+import su.msk.nlx2.challengebot.model.TgUser;
+import su.msk.nlx2.challengebot.model.UserReminder;
+import su.msk.nlx2.challengebot.model.bot.SentMessageInfo;
+import su.msk.nlx2.challengebot.model.csv.ExerciseCsvImportResult;
+import su.msk.nlx2.challengebot.model.type.ProgramStatus;
+import su.msk.nlx2.challengebot.repository.ChatRepository;
+import su.msk.nlx2.challengebot.repository.CompletionRepository;
+import su.msk.nlx2.challengebot.repository.DayExerciseRepository;
+import su.msk.nlx2.challengebot.repository.ExerciseRepository;
+import su.msk.nlx2.challengebot.repository.ExerciseTypeRepository;
+import su.msk.nlx2.challengebot.repository.ProgramDayMessageRepository;
+import su.msk.nlx2.challengebot.repository.ProgramDayRepository;
+import su.msk.nlx2.challengebot.repository.ProgramParticipantRepository;
+import su.msk.nlx2.challengebot.repository.ProgramRepository;
+import su.msk.nlx2.challengebot.repository.UserRepository;
+import su.msk.nlx2.challengebot.service.bot.MessageSender;
+import su.msk.nlx2.challengebot.service.bot.keyboard.ChallengeKeyboardFactory;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+// Проверяет схему SQLite, связи MyBatis и публикацию задания на временной базе с подменой Telegram.
+@SpringBootTest(classes = SqliteChallengeIntegrationTest.TestConfiguration.class, webEnvironment = SpringBootTest.WebEnvironment.NONE)
+@Timeout(30)
+class SqliteChallengeIntegrationTest {
+    private static final long GROUP_CHAT = -10001L;
+    private static final long FIRST_USER = 10001L;
+    private static final String EXERCISE_NAME = "Тестовое упражнение";
+    private static final String TYPE_NAME = "Тестовый тип";
+    private static final long INACTIVE_USER = 20000L;
+
+    @TempDir
+    static Path databaseDirectory;
+
+    @Autowired
+    private JdbcTemplate jdbc;
+    @Autowired
+    private TransactionTemplate transactions;
+    @Autowired
+    private DailyRunner dailyRunner;
+    @Autowired
+    private ChatRepository chats;
+    @Autowired
+    private UserRepository users;
+    @Autowired
+    private ProgramRepository programs;
+    @Autowired
+    private ProgramDayRepository days;
+    @Autowired
+    private ProgramParticipantRepository participants;
+    @Autowired
+    private ExerciseRepository exercises;
+    @Autowired
+    private ExerciseTypeRepository exerciseTypes;
+    @Autowired
+    private DayExerciseRepository dayExercises;
+    @Autowired
+    private ProgramDayMessageRepository dayMessages;
+    @Autowired
+    private CompletionRepository completions;
+    @Autowired
+    private UserReminderService reminders;
+    @Autowired
+    private CsvImporter csvImporter;
+    @MockitoBean
+    private MessageSender telegram;
+
+    @DynamicPropertySource
+    static void databaseProperties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", () -> "jdbc:sqlite:" + databaseDirectory.resolve("challenge-test.sqlite"));
+        registry.add("challenge.bot.token", () -> "");
+        registry.add("challenge.bot.reps-round-mode", () -> "ceil");
+    }
+
+    @BeforeEach
+    void clearFixtures() {
+        for (String table : new String[] {
+                "completion", "program_day_message", "day_exercise", "program_participant", "program_day", "program", "chat",
+                "user_reminder", "tg_user", "exercise_type_link", "exercise"
+        }) {
+            jdbc.update("DELETE FROM " + table);
+        }
+    }
+
+    // Во время рассылки 50 участникам другая запись проходит, а ручной и плановый запуски дают одну публикацию.
+    @Test
+    void publishesOnceAndKeepsDatabaseWritableDuringDelivery() throws Exception {
+        ProgramDay day = plannedDay();
+        for (long telegramId = FIRST_USER; telegramId < FIRST_USER + 50; telegramId++) {
+            addParticipant(day, addUser(telegramId), true);
+        }
+        addParticipant(day, addUser(INACTIVE_USER), false);
+        CountDownLatch groupStarted = new CountDownLatch(1);
+        CountDownLatch releaseGroup = new CountDownLatch(1);
+        CountDownLatch scheduleStarted = new CountDownLatch(1);
+        CountDownLatch personalStarted = new CountDownLatch(1);
+        CountDownLatch releasePersonal = new CountDownLatch(1);
+        stubSuccessfulGroupMessages();
+        when(telegram.sendTextWithResult(eq(GROUP_CHAT), anyString())).thenAnswer(invocation -> {
+            groupStarted.countDown();
+            assertThat(releaseGroup.await(15, TimeUnit.SECONDS)).isTrue();
+            return new SentMessageInfo(11, null);
+        });
+        when(telegram.sendVideo(eq(FIRST_USER), any(), anyString())).thenAnswer(invocation -> {
+            personalStarted.countDown();
+            assertThat(releasePersonal.await(15, TimeUnit.SECONDS)).isTrue();
+            throw new IllegalStateException("Имитация ошибки Telegram при личной отправке");
+        });
+        try (ExecutorService executor = Executors.newFixedThreadPool(3)) {
+            Future<?> manual = executor.submit(() -> dailyRunner.runDaily(day.getProgram().getId()));
+            try {
+                assertThat(groupStarted.await(5, TimeUnit.SECONDS)).isTrue();
+                Future<?> scheduled = executor.submit(() -> {
+                    scheduleStarted.countDown();
+                    dailyRunner.publishDueDays();
+                });
+                assertThat(scheduleStarted.await(5, TimeUnit.SECONDS)).isTrue();
+                releaseGroup.countDown();
+                assertThat(personalStarted.await(5, TimeUnit.SECONDS)).isTrue();
+                // Личная отправка ждёт разрешения, поэтому запись должна завершиться при заблокированном вызове Telegram.
+                LocalTime reminderTime = LocalTime.of(19, 30);
+                Future<Boolean> write = executor.submit(() -> reminders.addReminder(FIRST_USER, reminderTime));
+                assertThat(write.get(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(reminders.findByTgUserId(FIRST_USER)).extracting(UserReminder::getRemindTime).containsExactly(reminderTime);
+                releasePersonal.countDown();
+                manual.get(5, TimeUnit.SECONDS);
+                scheduled.get(5, TimeUnit.SECONDS);
+            } finally {
+                releaseGroup.countDown();
+                releasePersonal.countDown();
+            }
+        }
+        assertPublished(day, 11, 12, 13);
+        assertThat(dayExercises.findByProgramDay_IdOrderById(day.getId())).singleElement().satisfies(link -> {
+            assertThat(link.getReps()).isEqualTo(10);
+            assertThat(link.getExercise().getTypes()).extracting(ExerciseType::getName).containsExactly(TYPE_NAME);
+            assertThat(link.getExercise().getFileId()).isEqualTo("telegram-file");
+        });
+        verify(telegram, times(1)).sendTextWithResult(eq(GROUP_CHAT), anyString());
+        verify(telegram, times(1)).sendTextWithResult(eq(GROUP_CHAT), anyString(), any(Keyboard.class));
+        verify(telegram, times(51)).sendVideo(anyLong(), any(), anyString());
+        for (long telegramId = FIRST_USER; telegramId < FIRST_USER + 50; telegramId++) {
+            verify(telegram).sendText(
+                    eq(telegramId),
+                    eq("Day 1. Your personal task:"),
+                    argThat(markup -> markup instanceof InlineKeyboardMarkup inline
+                            && ("complete_day:" + day.getId()).equals(inline.inlineKeyboard()[0][0].callbackData()))
+            );
+            verify(telegram).sendVideo(eq(telegramId), any(), eq("<b>" + EXERCISE_NAME + "</b>\nCount: 6 reps"));
+        }
+        verify(telegram, never()).sendVideo(eq(INACTIVE_USER), any(), anyString());
+    }
+
+    // Если Telegram отклонил сообщение группы, повтор очищает частичную публикацию и использует сохранённое задание.
+    @Test
+    void retriesAnIncompleteGroupPublication() {
+        ProgramDay day = plannedDay();
+        addParticipant(day, addUser(FIRST_USER), true);
+        stubSuccessfulGroupMessages();
+        when(telegram.sendTextWithResult(eq(GROUP_CHAT), anyString())).thenReturn(new SentMessageInfo(10, null), new SentMessageInfo(11, null));
+        when(telegram.sendVideo(eq(GROUP_CHAT), any(), anyString()))
+                .thenReturn(new SentMessageInfo(null, null), new SentMessageInfo(12, "telegram-file"));
+        when(telegram.deleteMessage(GROUP_CHAT, 10)).thenReturn(true);
+        dailyRunner.publishDueDays();
+        assertThat(days.findById(day.getId()).orElseThrow().getStatus()).isEqualTo("planned");
+        assertThat(dayMessages.findByProgramDay_IdOrderById(day.getId())).extracting(message -> message.getMessageId()).containsExactly(10);
+        Integer firstExerciseLink = dayExercises.findByProgramDay_IdOrderById(day.getId()).getFirst().getId();
+        verify(telegram, never()).sendVideo(eq(FIRST_USER), any(), anyString());
+        dailyRunner.publishDueDays();
+        verify(telegram).deleteMessage(GROUP_CHAT, 10);
+        assertPublished(day, 11, 12, 13);
+        assertThat(dayExercises.findByProgramDay_IdOrderById(day.getId())).extracting(link -> link.getId()).containsExactly(firstExerciseLink);
+    }
+
+    // Отметку может сохранить только активный участник опубликованного тренировочного дня, один раз.
+    @Test
+    void recordsCompletionOnlyForEligibleParticipantAndDay() {
+        ProgramDay trainingDay = plannedDay();
+        TgUser activeUser = addUser(FIRST_USER);
+        TgUser inactiveUser = addUser(INACTIVE_USER);
+        TgUser outsider = addUser(INACTIVE_USER + 1);
+        addParticipant(trainingDay, activeUser, true);
+        addParticipant(trainingDay, inactiveUser, false);
+        Integer dayId = trainingDay.getId();
+        Integer userId = activeUser.getId();
+        DayExercise trainingExercise = new DayExercise();
+        trainingExercise.setProgramDay(trainingDay);
+        trainingExercise.setExercise(exercises.findByName(EXERCISE_NAME).orElseThrow());
+        trainingExercise.setReps(10);
+        dayExercises.save(trainingExercise);
+        assertThat(completions.markCompleted(dayId, userId)).isZero();
+        jdbc.update("UPDATE program_day SET status = 'published' WHERE id = ?", dayId);
+        jdbc.update("UPDATE program SET rest_day_frequency = 1 WHERE id = ?", trainingDay.getProgram().getId());
+        ProgramDay restDay = new ProgramDay();
+        restDay.setProgram(trainingDay.getProgram());
+        restDay.setDayIndex(2);
+        restDay.setDate(trainingDay.getDate().plusDays(1));
+        restDay.setStatus("published");
+        days.save(restDay);
+        assertThat(completions.markCompleted(dayId, inactiveUser.getId())).isZero();
+        assertThat(completions.markCompleted(dayId, outsider.getId())).isZero();
+        assertThat(completions.markCompleted(Integer.MAX_VALUE, userId)).isZero();
+        assertThat(completions.markCompleted(restDay.getId(), userId)).isZero();
+        assertThat(completions.markCompleted(dayId, userId)).isOne();
+        assertThat(completions.markCompleted(dayId, userId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM completion WHERE program_day_id = ? AND user_id = ?", Integer.class, dayId, userId))
+                .isOne();
+    }
+
+    // Дата вступления читается в формате SQLite CURRENT_TIMESTAMP и в формате импорта PostgreSQL с дробной секундой.
+    @Test
+    void readsSqliteAndImportedParticipantTimestamps() {
+        ProgramDay day = plannedDay();
+        Integer programId = day.getProgram().getId();
+        Integer firstUserId = addUser(FIRST_USER).getId();
+        Integer secondUserId = addUser(INACTIVE_USER).getId();
+        String importedTimestamp = "2026-12-02T19:16:33.123456";
+        jdbc.update("INSERT INTO program_participant (program_id, user_id, joined_at) VALUES (?, ?, CURRENT_TIMESTAMP)", programId, firstUserId);
+        jdbc.update("INSERT INTO program_participant (program_id, user_id, joined_at) VALUES (?, ?, ?)", programId, secondUserId, importedTimestamp);
+        String sqliteTimestamp = jdbc.queryForObject(
+                "SELECT joined_at FROM program_participant WHERE program_id = ? AND user_id = ?",
+                String.class,
+                programId,
+                firstUserId
+        );
+
+        assertThat(participants.findByProgram_IdAndUser_Id(programId, firstUserId).orElseThrow().getJoinedAt())
+                .isEqualTo(LocalDateTime.parse(sqliteTimestamp.replace(' ', 'T')));
+        assertThat(participants.findByProgram_IdAndUser_Id(programId, secondUserId).orElseThrow().getJoinedAt())
+                .isEqualTo(LocalDateTime.of(2026, 12, 2, 19, 16, 33, 123_456_000));
+    }
+
+    // Нарушение внешнего ключа отменяет предшествующую запись MyBatis в той же транзакции.
+    @Test
+    void rollsBackMyBatisWritesWhenDatabaseRejectsInvalidForeignKey() {
+        assertThatThrownBy(() -> transactions.executeWithoutResult(status -> {
+            addUser(FIRST_USER);
+            jdbc.update("INSERT INTO program_participant (program_id, user_id, joined_at) VALUES (999, 999, CURRENT_TIMESTAMP)");
+        })).rootCause().isInstanceOfSatisfying(SQLiteException.class, failure ->
+                assertThat(failure.getResultCode()).isEqualTo(SQLiteErrorCode.SQLITE_CONSTRAINT_FOREIGNKEY));
+        assertThat(users.findByTgId(FIRST_USER)).isEmpty();
+    }
+
+    // Повторный импорт заменяет связи с типами, а ошибка во второй строке откатывает изменения первой.
+    @Test
+    void importsUnicodeAndReplacesTypesAtomically() throws IOException {
+        String header = "name,type_name,base_reps,is_static_reps,static_reps,reps_unit,enabled,selection_group,video_path,comment\n";
+        Path csv = databaseDirectory.resolve("exercises.csv");
+        Files.writeString(csv, header + "Жим гантелей,Первый тип;Второй тип,10,false,0,reps,false,1,,Исходное описание\n");
+        assertThat(csvImporter.importExercises(csv)).isEqualTo(new ExerciseCsvImportResult(1, 0));
+        Exercise original = exercises.findByName("Жим гантелей").orElseThrow();
+        assertThat(original.getTypes()).extracting(ExerciseType::getName).containsExactlyInAnyOrder("Первый тип", "Второй тип");
+        assertThat(original.getEnabled()).isFalse();
+        assertThat(original.getSelectionGroup()).isEqualTo("1");
+        Files.writeString(csv, header + "Жим гантелей,Второй тип|Третий тип,12,false,0,reps,,7,,Обновлённое описание\n");
+        assertThat(csvImporter.importExercises(csv)).isEqualTo(new ExerciseCsvImportResult(0, 1));
+        Exercise updated = exercises.findByName("Жим гантелей").orElseThrow();
+        assertThat(updated.getId()).isEqualTo(original.getId());
+        assertThat(updated.getTypes()).extracting(ExerciseType::getName).containsExactlyInAnyOrder("Второй тип", "Третий тип");
+        assertThat(updated.getEnabled()).isFalse();
+        assertThat(updated.getSelectionGroup()).isEqualTo("7");
+        assertThat(updated.getComment()).isEqualTo("Обновлённое описание");
+        Files.writeString(csv, header
+                + "Жим гантелей,Временный тип,99,false,0,reps,true,9,,Частичное изменение\n"
+                + "Другое упражнение,Тип ошибочной строки,не число,false,0,reps,true,,,\n");
+        assertThatThrownBy(() -> csvImporter.importExercises(csv)).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Строка 3");
+        Exercise afterFailure = exercises.findByName("Жим гантелей").orElseThrow();
+        assertThat(afterFailure.getTypes()).extracting(ExerciseType::getName).containsExactlyInAnyOrder("Второй тип", "Третий тип");
+        assertThat(afterFailure.getBaseReps()).isEqualTo(12);
+        assertThat(afterFailure.getEnabled()).isFalse();
+        assertThat(afterFailure.getSelectionGroup()).isEqualTo("7");
+        assertThat(afterFailure.getComment()).isEqualTo("Обновлённое описание");
+        assertThat(exerciseTypes.findByName("Временный тип")).isEmpty();
+        assertThat(exerciseTypes.findByName("Тип ошибочной строки")).isEmpty();
+    }
+
+    private ProgramDay plannedDay() {
+        Chat chat = new Chat();
+        chat.setTgChatId(GROUP_CHAT);
+        chats.save(chat);
+        ExerciseType type = exerciseTypes.findByName(TYPE_NAME).orElseGet(() -> {
+            ExerciseType newType = new ExerciseType();
+            newType.setName(TYPE_NAME);
+            return exerciseTypes.save(newType);
+        });
+        Exercise exercise = new Exercise();
+        exercise.setName(EXERCISE_NAME);
+        exercise.setBaseReps(10);
+        exercise.getTypes().add(type);
+        exercises.save(exercise);
+        Program program = new Program();
+        program.setChat(chat);
+        program.setStatus(ProgramStatus.SCHEDULED);
+        program.setStartDate(LocalDate.now(ZoneOffset.UTC));
+        program.setDaysTotal(2);
+        program.setPostTime("00:00");
+        program.setTimezone("UTC");
+        program.setExercisesPerDay(1);
+        programs.save(program);
+        ProgramDay day = new ProgramDay();
+        day.setProgram(program);
+        day.setDayIndex(1);
+        day.setDate(program.getStartDate());
+        return days.save(day);
+    }
+
+    private TgUser addUser(long telegramId) {
+        TgUser user = new TgUser();
+        user.setTgId(telegramId);
+        user.setLocaleCode("en");
+        user.setMaxPullUps(6);
+        return users.save(user);
+    }
+
+    private void addParticipant(ProgramDay day, TgUser user, boolean active) {
+        ProgramParticipant participant = new ProgramParticipant();
+        participant.setProgram(day.getProgram());
+        participant.setUser(user);
+        participant.setJoinedAt(LocalDateTime.now(ZoneOffset.UTC));
+        participant.setActive(active);
+        participants.save(participant);
+    }
+
+    private void stubSuccessfulGroupMessages() {
+        when(telegram.sendTextWithResult(eq(GROUP_CHAT), anyString())).thenReturn(new SentMessageInfo(11, null));
+        when(telegram.sendVideo(eq(GROUP_CHAT), any(), anyString())).thenReturn(new SentMessageInfo(12, "telegram-file"));
+        when(telegram.sendTextWithResult(eq(GROUP_CHAT), anyString(), any(Keyboard.class))).thenReturn(new SentMessageInfo(13, null));
+    }
+
+    private void assertPublished(ProgramDay day, Integer... messageIds) {
+        assertThat(days.findById(day.getId()).orElseThrow().getStatus()).isEqualTo("published");
+        assertThat(programs.findById(day.getProgram().getId()).orElseThrow().getStatus()).isEqualTo(ProgramStatus.ACTIVE);
+        assertThat(dayMessages.findByProgramDay_IdOrderById(day.getId())).extracting(message -> message.getMessageId()).containsExactly(messageIds);
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @EnableAutoConfiguration
+    @EnableConfigurationProperties({BotProperties.class, LocalizationProperties.class})
+    @MapperScan("su.msk.nlx2.challengebot.repository")
+    @Import({
+            SqliteConfiguration.class, LocalizationConfig.class, BotMessages.class, DailyRunner.class, ExerciseSelector.class,
+            RepsCalculator.class, ChallengeKeyboardFactory.class, UserReminderService.class, UserService.class, CsvImporter.class
+    })
+    static class TestConfiguration {
+    }
+}

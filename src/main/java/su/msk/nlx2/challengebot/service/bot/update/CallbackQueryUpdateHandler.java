@@ -19,13 +19,16 @@ import su.msk.nlx2.challengebot.service.DailyRunner;
 import su.msk.nlx2.challengebot.service.UserReminderService;
 import su.msk.nlx2.challengebot.service.UserService;
 import su.msk.nlx2.challengebot.service.bot.MessageSender;
+import su.msk.nlx2.challengebot.service.bot.catalog.ExerciseCatalogEditor;
 import su.msk.nlx2.challengebot.service.bot.callback.admin.AdminMenuActionContext;
 import su.msk.nlx2.challengebot.service.bot.callback.admin.AdminMenuActionHandlerProvider;
+import su.msk.nlx2.challengebot.service.bot.callback.user.ExerciseCatalogActionHandler;
 import su.msk.nlx2.challengebot.service.bot.callback.user.UserMenuActionContext;
 import su.msk.nlx2.challengebot.service.bot.callback.user.UserMenuActionHandlerProvider;
 import su.msk.nlx2.challengebot.service.bot.context.BotRequestContextResolver;
 import su.msk.nlx2.challengebot.service.bot.keyboard.AdminKeyboardFactory;
 import su.msk.nlx2.challengebot.service.bot.keyboard.ChallengeKeyboardFactory;
+import su.msk.nlx2.challengebot.service.bot.keyboard.ExerciseCatalogKeyboardFactory;
 import su.msk.nlx2.challengebot.service.bot.keyboard.UserKeyboardFactory;
 
 @Service
@@ -37,6 +40,7 @@ public class CallbackQueryUpdateHandler {
     private final UserService userService;
     private final UserReminderService userReminderService;
     private final ChallengeAdminService challengeAdminService;
+    private final ExerciseCatalogEditor exerciseCatalogEditor;
     private final ChallengeParticipationService challengeParticipationService;
     private final DailyRunner dailyRunner;
     private final MessageSender messageSender;
@@ -44,6 +48,7 @@ public class CallbackQueryUpdateHandler {
     private final PrivateChatUpdateHandler privateChatUpdateHandler;
     private final UserMenuActionHandlerProvider userMenuActionHandlerProvider;
     private final AdminMenuActionHandlerProvider adminMenuActionHandlerProvider;
+    private final ExerciseCatalogActionHandler exerciseCatalogActionHandler;
 
     public void handle(CallbackQuery callbackQuery) {
         TgUser user = botRequestContextResolver.resolve(callbackQuery).orElse(null);
@@ -52,6 +57,20 @@ public class CallbackQueryUpdateHandler {
         }
         String data = callbackQuery.data();
         Long privateChatId = extractPrivateChatId(callbackQuery);
+        if (data.startsWith("xed:")) {
+            bot.execute(new AnswerCallbackQuery(callbackQuery.id()));
+            if (user.isAdmin() && privateChatId != null && privateChatId.equals(user.getTgId())) {
+                exerciseCatalogEditor.handle(privateChatId, user, data);
+            }
+            return;
+        }
+        if (data.startsWith(ExerciseCatalogKeyboardFactory.PREFIX)) {
+            bot.execute(new AnswerCallbackQuery(callbackQuery.id()));
+            if (privateChatId != null && privateChatId.equals(user.getTgId())) {
+                exerciseCatalogActionHandler.handle(privateChatId, user, data);
+            }
+            return;
+        }
         if (privateChatId != null && userMenuActionHandlerProvider.handles(data)) {
             userMenuActionHandlerProvider.handle(data, new UserMenuActionContext(privateChatId, user));
             bot.execute(new AnswerCallbackQuery(callbackQuery.id()));

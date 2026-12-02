@@ -9,6 +9,7 @@ import su.msk.nlx2.challengebot.model.type.ConversationStep;
 @Setter
 public class ConversationSession {
     private ConversationStep step;
+    private ExerciseEditState exerciseEdit;
     private Long chatTgId;
     private String chatTitle;
     private LocalDate startDate;

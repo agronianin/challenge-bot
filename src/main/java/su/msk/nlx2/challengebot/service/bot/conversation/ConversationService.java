@@ -22,6 +22,10 @@ public class ConversationService {
         return Optional.ofNullable(sessions.get(tgUserId));
     }
 
+    public void clear(long tgUserId, ConversationStep step) {
+        sessions.computeIfPresent(tgUserId, (id, session) -> session.getStep() == step ? null : session);
+    }
+
     public void clear(long tgUserId) {
         sessions.remove(tgUserId);
     }

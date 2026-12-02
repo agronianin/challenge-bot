@@ -192,10 +192,7 @@ public class DailyRunner {
             Exercise exercise = dayExercise.getExercise();
             SentMessageInfo sentMessage = messageSender.sendVideo(chatId, exercise, groupExerciseCaption(exercise, locale));
             saveGroupMessage(day, sentMessage);
-            if (sentMessage.fileId() != null && !sentMessage.fileId().equals(exercise.getFileId())) {
-                exercise.setFileId(sentMessage.fileId());
-                exerciseRepository.updateFileId(exercise);
-            }
+            exerciseRepository.cacheVideoFileId(exercise, sentMessage.fileId());
         }
         saveGroupMessage(day, messageSender.sendTextWithResult(
                 chatId,

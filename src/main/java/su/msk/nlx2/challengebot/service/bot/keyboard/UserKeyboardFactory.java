@@ -42,6 +42,7 @@ public class UserKeyboardFactory {
                         new InlineKeyboardButton(botMessages.text(locale, "menu.user.change_language"))
                                 .callbackData(USER_MENU_CHANGE_LANGUAGE_CALLBACK)
                 );
+        keyboard.addRow(new InlineKeyboardButton(botMessages.text(locale, "catalog.menu")).callbackData(ExerciseCatalogKeyboardFactory.OPEN));
         if (activeParticipant) {
             keyboard.addRow(
                     new InlineKeyboardButton(botMessages.text(locale, "menu.user.give_up"))

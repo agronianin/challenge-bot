@@ -10,6 +10,10 @@
         WHERE name = #{name}
     </select>
 
+    <select id="findNames" resultType="string">
+        SELECT name FROM exercise_type ORDER BY name
+    </select>
+
     <insert id="insertIfAbsent">
         INSERT INTO exercise_type (name)
         VALUES (#{name})

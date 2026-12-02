@@ -53,13 +53,15 @@ public class UserService {
     public TgUser setMaxPullUps(Long tgId, int maxPullUps) {
         TgUser user = getRequiredByTgId(tgId);
         user.setMaxPullUps(maxPullUps);
-        return userRepository.save(user);
+        userRepository.updateMaxPullUps(user);
+        return user;
     }
 
     public TgUser setLocale(Long tgId, String localeCode) {
         TgUser user = getRequiredByTgId(tgId);
         user.setLocaleCode(localeCode);
-        return userRepository.save(user);
+        userRepository.updateLocale(user);
+        return user;
     }
 
     private TgUser createFromTelegram(User from) {
@@ -71,7 +73,8 @@ public class UserService {
 
     private TgUser updateFromTelegram(TgUser existing, User from) {
         existing.setName(buildDisplayName(from.firstName(), from.lastName(), from.username()));
-        return userRepository.save(existing);
+        userRepository.updateName(existing);
+        return existing;
     }
 
     private TgUser createPromotedUser(SharedUser sharedUser) {

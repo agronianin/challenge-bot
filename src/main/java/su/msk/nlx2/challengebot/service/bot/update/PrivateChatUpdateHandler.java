@@ -15,6 +15,7 @@ import su.msk.nlx2.challengebot.service.BotMessages;
 import su.msk.nlx2.challengebot.service.ChallengeAdminService;
 import su.msk.nlx2.challengebot.service.ChallengeParticipationService;
 import su.msk.nlx2.challengebot.service.UserReminderService;
+import su.msk.nlx2.challengebot.service.bot.FirstAdminInvite;
 import su.msk.nlx2.challengebot.service.bot.MessageSender;
 import su.msk.nlx2.challengebot.service.bot.context.BotRequestContextResolver;
 import su.msk.nlx2.challengebot.service.bot.conversation.ConversationService;
@@ -27,6 +28,7 @@ import su.msk.nlx2.challengebot.service.bot.message.MessageHandlerProvider;
 @RequiredArgsConstructor
 public class PrivateChatUpdateHandler {
     private final MessageSender messageSender;
+    private final FirstAdminInvite firstAdminInvite;
     private final BotMessages botMessages;
     private final UserReminderService userReminderService;
     private final UserKeyboardFactory userKeyboardFactory;
@@ -44,6 +46,15 @@ public class PrivateChatUpdateHandler {
             handleCancel(privateChatId, user);
             return;
         }
+        boolean setup = FirstAdminInvite.isCommand(message.text());
+        if (setup) {
+            String key = firstAdminInvite.claim(message, user) ? "admin.invite.claimed" : "admin.invite.unavailable";
+            messageSender.sendText(privateChatId, botMessages.text(user.getLocale(), key));
+        }
+        if (setup || "/start".equals(message.text())) {
+            conversationService.clear(user.getTgId());
+            session = null;
+        }
         if (session != null) {
             handleConversationMessage(message, user, session);
             return;
@@ -53,11 +64,6 @@ public class PrivateChatUpdateHandler {
             return;
         }
         if (message.text() == null) {
-            return;
-        }
-        String text = message.text().trim();
-        if (text.startsWith("/start")) {
-            showMainMenu(privateChatId, user);
             return;
         }
         showMainMenu(privateChatId, user);
@@ -78,6 +84,7 @@ public class PrivateChatUpdateHandler {
     }
 
     public void showMainMenu(long chatId, TgUser user) {
+        conversationService.clear(user.getTgId(), ConversationStep.EXERCISE_EDIT);
         messageSender.sendText(chatId, botMessages.text(user.getLocale(), "menu.main"), mainMenuKeyboard(user));
     }
 

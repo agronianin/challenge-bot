@@ -7,7 +7,11 @@ import com.pengrad.telegrambot.request.DeleteMessage;
 import com.pengrad.telegrambot.request.SendMessage;
 import com.pengrad.telegrambot.request.SendVideo;
 import com.pengrad.telegrambot.response.SendResponse;
-import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import su.msk.nlx2.challengebot.model.Exercise;
 import su.msk.nlx2.challengebot.model.bot.SentMessageInfo;
@@ -37,6 +41,10 @@ public class MessageSender {
     }
 
     public SentMessageInfo sendVideo(long chatId, Exercise exercise, String caption) {
+        return sendVideo(chatId, exercise, caption, caption);
+    }
+
+    public SentMessageInfo sendVideo(long chatId, Exercise exercise, String caption, String fallback) {
         if (exercise.getFileId() != null && !exercise.getFileId().isBlank()) {
             SendResponse response = bot.execute(new SendVideo(chatId, exercise.getFileId()).caption(caption).parseMode(ParseMode.HTML));
             if (response.isOk()) {
@@ -44,19 +52,33 @@ public class MessageSender {
             }
         }
 
-        if (exercise.getVideoPath() == null || exercise.getVideoPath().isBlank()) {
-            return sendTextWithResult(chatId, caption);
-        }
-        File videoFile = new File(exercise.getVideoPath());
-        if (!videoFile.isFile()) {
-            return sendTextWithResult(chatId, caption);
+        Optional<Path> videoFile = existingVideo(exercise.getVideoPath());
+        if (videoFile.isEmpty()) {
+            return sendTextWithResult(chatId, fallback);
         }
 
-        SendResponse response = bot.execute(new SendVideo(chatId, videoFile).caption(caption).parseMode(ParseMode.HTML));
+        SendResponse response = bot.execute(new SendVideo(chatId, videoFile.get().toFile()).caption(caption).parseMode(ParseMode.HTML));
         if (response.isOk() && response.message() != null && response.message().video() != null) {
             return toSentMessageInfo(response, response.message().video().fileId());
         }
-        return sendTextWithResult(chatId, caption);
+        return sendTextWithResult(chatId, fallback);
+    }
+
+    public static Optional<Path> existingVideo(String value) {
+        return existingVideo(Path.of("videos"), value);
+    }
+
+    static Optional<Path> existingVideo(Path videoDirectory, String value) {
+        if (value == null || value.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            Path root = videoDirectory.toRealPath();
+            Path file = Path.of(value).toRealPath();
+            return file.startsWith(root) && Files.isRegularFile(file) && Files.isReadable(file) ? Optional.of(file) : Optional.empty();
+        } catch (IOException | InvalidPathException e) {
+            return Optional.empty();
+        }
     }
 
     public boolean deleteMessage(long chatId, int messageId) {

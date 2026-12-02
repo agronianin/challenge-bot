@@ -2,6 +2,8 @@
 
 Telegram-бот для групповых фитнес-челленджей: общие задания в группе, персональная нагрузка в личке. MVP не завершен.
 
+В личном чате открой «Каталог упражнений», чтобы найти упражнение по типу и посмотреть технику и нагрузку. Администратору доступно [редактирование карточек](datasets/README.md#правки-из-telegram).
+
 Стек: Java 25, Spring Boot, MyBatis, SQLite, Pengrad Telegram Bot API и Docker Compose. Точные версии — в `pom.xml`, `.mvn/wrapper/maven-wrapper.properties` и `docker-compose.yml`.
 
 ## Документация по задаче

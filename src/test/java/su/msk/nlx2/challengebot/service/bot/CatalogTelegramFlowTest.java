@@ -5,7 +5,6 @@ import com.pengrad.telegrambot.model.request.ForceReply;
 import com.pengrad.telegrambot.model.request.InlineKeyboardButton;
 import com.pengrad.telegrambot.model.request.InlineKeyboardMarkup;
 import com.pengrad.telegrambot.model.request.ReplyKeyboardMarkup;
-import com.pengrad.telegrambot.model.request.ReplyKeyboardRemove;
 import com.pengrad.telegrambot.utility.BotUtils;
 import java.nio.file.Path;
 import java.time.LocalDate;
@@ -30,6 +29,7 @@ import su.msk.nlx2.challengebot.service.UserService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -135,7 +135,13 @@ class CatalogTelegramFlowTest {
     void completesOnboardingAndEditsMaximaSeparately() {
         captureInlineKeyboard();
         start(43);
-        verify(sender).sendText(eq(43L), eq(PULL_UPS_PROMPT), any(ReplyKeyboardMarkup.class));
+        verify(sender).sendText(eq(43L), eq(PULL_UPS_PROMPT), argThat(markup -> markup instanceof ReplyKeyboardMarkup
+                && BotUtils.toJson(markup).contains("Главное меню")
+                && BotUtils.toJson(markup).contains("\"is_persistent\":true")));
+        message(43, "Главное меню");
+        assertThat(buttonLabels()).contains("Каталог упражнений");
+        assertThat(users.getRequiredByTgId(43L).getMaxPullUps()).isNull();
+        start(43);
         message(43, "6");
         verify(sender).sendText(eq(43L), eq(PUSH_UPS_PROMPT), any(ReplyKeyboardMarkup.class));
         message(43, "2147483648");
@@ -164,7 +170,7 @@ class CatalogTelegramFlowTest {
         verify(sender).sendText(eq(44L), eq(PUSH_UPS_PROMPT), any(ReplyKeyboardMarkup.class));
         verify(sender, never()).sendText(eq(44L), eq(PULL_UPS_PROMPT), any(ReplyKeyboardMarkup.class));
         message(44, "/cancel");
-        verify(sender).sendText(eq(44L), anyString(), any(ReplyKeyboardRemove.class));
+        verify(sender).sendText(eq(44L), eq("Действие отменено."), any(ReplyKeyboardMarkup.class));
         assertMaxima(44L, 9, null);
 
         message(44, "15");

@@ -3,7 +3,6 @@ package su.msk.nlx2.challengebot.service.bot.update;
 import com.pengrad.telegrambot.model.Message;
 import com.pengrad.telegrambot.model.request.InlineKeyboardMarkup;
 import com.pengrad.telegrambot.model.request.Keyboard;
-import com.pengrad.telegrambot.model.request.ReplyKeyboardRemove;
 import java.util.List;
 import java.util.Locale;
 import lombok.RequiredArgsConstructor;
@@ -51,6 +50,10 @@ public class PrivateChatUpdateHandler {
 
     public void handle(Message message, TgUser user) {
         long privateChatId = message.chat().id();
+        if (message.text() != null && botMessages.text(user.getLocale(), "menu.main").equalsIgnoreCase(message.text().trim())) {
+            forceMainMenu(privateChatId, user);
+            return;
+        }
         ConversationSession session = conversationService.find(user.getTgId()).orElse(null);
         if (botRequestContextResolver.isCancel(message, adminKeyboardFactory.cancelLabel(user.getLocale()))) {
             handleCancel(privateChatId, user);
@@ -104,7 +107,16 @@ public class PrivateChatUpdateHandler {
 
     public void showMainMenu(long chatId, Integer messageId, TgUser user) {
         closeCatalog(chatId, messageId);
+        if (messageId == null) {
+            messageSender.sendText(chatId, botMessages.text(user.getLocale(), "menu.home_ready"), adminKeyboardFactory.homeKeyboard(user.getLocale()));
+        }
         showInlineMenu(chatId, messageId, botMessages.text(user.getLocale(), "menu.main"), mainMenuKeyboard(user));
+    }
+
+    private void forceMainMenu(long chatId, TgUser user) {
+        closeCatalog(chatId, null);
+        conversationService.clear(user.getTgId());
+        showMainMenu(chatId, user);
     }
 
     public void startSetMaxPullUps(long chatId, TgUser user) {
@@ -198,8 +210,10 @@ public class PrivateChatUpdateHandler {
     private void handleCancel(long chatId, TgUser user) {
         closeCatalog(chatId, null);
         conversationService.clear(user.getTgId());
-        Keyboard keyboard = user.hasTrainingMaxima() ? mainMenuKeyboard(user) : new ReplyKeyboardRemove();
-        messageSender.sendText(chatId, botMessages.text(user.getLocale(), "common.action_cancelled"), keyboard);
+        messageSender.sendText(chatId, botMessages.text(user.getLocale(), "common.action_cancelled"), adminKeyboardFactory.homeKeyboard(user.getLocale()));
+        if (user.hasTrainingMaxima()) {
+            showInlineMenu(chatId, null, botMessages.text(user.getLocale(), "menu.main"), mainMenuKeyboard(user));
+        }
     }
 
     private void handleConversationMessage(Message message, TgUser user, ConversationSession session) {

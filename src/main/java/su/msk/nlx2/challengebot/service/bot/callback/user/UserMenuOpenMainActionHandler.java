@@ -17,6 +17,6 @@ public class UserMenuOpenMainActionHandler extends UserMenuActionHandler {
 
     @Override
     public void handle(UserMenuActionContext context) {
-        privateChatUpdateHandler.showMainMenu(context.privateChatId(), context.user());
+        privateChatUpdateHandler.showMainMenu(context.privateChatId(), context.messageId(), context.user());
     }
 }

@@ -28,6 +28,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -84,6 +85,7 @@ import su.msk.nlx2.challengebot.repository.UserRepository;
 import su.msk.nlx2.challengebot.service.bot.FirstAdminInvite;
 import su.msk.nlx2.challengebot.service.bot.MessageSender;
 import su.msk.nlx2.challengebot.service.bot.PersonalExerciseSender;
+import su.msk.nlx2.challengebot.service.bot.catalog.CatalogScreen;
 import su.msk.nlx2.challengebot.service.bot.catalog.ExerciseCatalogBrowser;
 import su.msk.nlx2.challengebot.service.bot.catalog.ExerciseCatalogEditor;
 import su.msk.nlx2.challengebot.service.bot.conversation.ConversationService;
@@ -168,6 +170,8 @@ class SqliteChallengeIntegrationTest {
     private ConversationService conversations;
     @Autowired
     private ExerciseCatalogEditor editor;
+    @Autowired
+    private CatalogScreen catalogScreen;
     @MockitoBean
     private ExerciseCatalogBrowser catalogBrowser;
     @MockitoBean
@@ -177,6 +181,12 @@ class SqliteChallengeIntegrationTest {
     static void databaseProperties(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", () -> "jdbc:sqlite:" + databaseDirectory.resolve("challenge-test.sqlite"));
         registry.add("challenge.bot.token", () -> "");
+    }
+
+    @AfterEach
+    void closeCatalogScreen() {
+        editor.close(FIRST_USER);
+        catalogScreen.close(FIRST_USER, null);
     }
 
     @BeforeEach
@@ -518,6 +528,7 @@ class SqliteChallengeIntegrationTest {
     // Редактор показывает текущее описание, экранирует HTML и сокращает длинную старую запись.
     @Test
     void previewsExistingCommentSafely() {
+        stubSuccessfulCatalogScreen();
         plannedDay();
         Exercise exercise = exercises.findByName(EXERCISE_NAME).orElseThrow();
         String comment = "A < B & C " + "текст ".repeat(200) + "конец";
@@ -530,8 +541,9 @@ class SqliteChallengeIntegrationTest {
         ExerciseEditState menu = conversations.find(FIRST_USER).orElseThrow().getExerciseEdit();
         editor.handle(FIRST_USER, user, "xed:" + menu.token() + ":comment");
 
-        verify(telegram).sendText(
+        verify(telegram).editText(
                 eq(FIRST_USER),
+                eq(49),
                 argThat(text -> text.startsWith("Description\nCurrent value: A &lt; B &amp; C ") && text.endsWith("…") && !text.contains("конец")),
                 any(InlineKeyboardMarkup.class)
         );
@@ -541,6 +553,7 @@ class SqliteChallengeIntegrationTest {
     // Кнопки администратора задают только целую сложность 1–5 и сразу сохраняют выбранное значение.
     @Test
     void editsDifficultyThroughAdminButtons() {
+        stubSuccessfulCatalogScreen();
         plannedDay();
         Exercise exercise = exercises.findByName(EXERCISE_NAME).orElseThrow();
         TgUser user = addUser(FIRST_USER);
@@ -551,7 +564,7 @@ class SqliteChallengeIntegrationTest {
         editor.handle(FIRST_USER, user, "xed:" + menu.token() + ":difficulty");
 
         ArgumentCaptor<InlineKeyboardMarkup> keyboard = ArgumentCaptor.forClass(InlineKeyboardMarkup.class);
-        verify(telegram).sendText(eq(FIRST_USER), eq("Difficulty\nCurrent value: 3"), keyboard.capture());
+        verify(telegram).editText(eq(FIRST_USER), eq(49), eq("Difficulty\nCurrent value: 3"), keyboard.capture());
         ExerciseEditState field = conversations.find(FIRST_USER).orElseThrow().getExerciseEdit();
         assertThat(field.promptMessageId()).isNull();
         assertThat(keyboard.getValue().inlineKeyboard()[0]).extracting(InlineKeyboardButton::text)
@@ -566,6 +579,7 @@ class SqliteChallengeIntegrationTest {
     // Редактор отклоняет ссылку на себя, сохраняет подходящую замену, а повторный CSV-импорт сохраняет эту связь.
     @Test
     void editsAndClearsAnEasierAlternative() throws IOException {
+        stubSuccessfulCatalogScreen();
         String header = "name,type_name,base_reps,is_static_reps,static_reps,difficulty\n";
         Path csv = databaseDirectory.resolve("alternative-exercises.csv");
         Files.writeString(csv, header + "Step-up,Legs,5,false,0,3\nLow step-up,Legs,3,false,0,1\n");
@@ -600,6 +614,7 @@ class SqliteChallengeIntegrationTest {
     // Устаревший ответ и потеря роли не сохраняют видео. Корректная загрузка убирает прежний путь.
     @Test
     void editsVideoOnlyForAnAdminReplyToTheActivePrompt() {
+        stubSuccessfulCatalogScreen();
         plannedDay();
         Exercise original = exercises.findByName(EXERCISE_NAME).orElseThrow();
         assertThat(exercises.editVideo(original, "videos/old.mp4", "old-id")).isOne();
@@ -616,7 +631,9 @@ class SqliteChallengeIntegrationTest {
         editor.handle(FIRST_USER, user, open);
         ExerciseEditState firstMenu = conversations.find(FIRST_USER).orElseThrow().getExerciseEdit();
         editor.handle(FIRST_USER, user, "xed:" + firstMenu.token() + ":video");
-        verify(telegram).sendText(eq(FIRST_USER), eq("Video\nCurrent value: Telegram video\nvideos/old.mp4"), any(InlineKeyboardMarkup.class));
+        verify(telegram).editText(
+                eq(FIRST_USER), eq(49), eq("Video\nCurrent value: Telegram video\nvideos/old.mp4"), any(InlineKeyboardMarkup.class)
+        );
         verify(telegram).sendTextWithResult(eq(FIRST_USER), argThat(text -> text.contains("./videos/example.mp4")), any(ForceReply.class));
         ExerciseEditState firstPrompt = conversations.find(FIRST_USER).orElseThrow().getExerciseEdit();
         editor.handle(FIRST_USER, user, "xed:" + firstPrompt.token() + ":cancel");
@@ -649,6 +666,12 @@ class SqliteChallengeIntegrationTest {
         assertThat(changed.getVideoPath()).isNull();
         assertThat(changed.getFileId()).isEqualTo("new-id");
         assertThat(exercises.updateFileId(original, "old-cache")).isZero();
+
+        // Отмена, потеря прав и сохранение убирают только соответствующие запросы бота.
+        verify(telegram).deleteMessage(FIRST_USER, 50);
+        verify(telegram).deleteMessage(FIRST_USER, 51);
+        verify(telegram).deleteMessage(FIRST_USER, 52);
+        verify(telegram).editText(eq(FIRST_USER), eq(49), argThat(text -> text.endsWith("Change saved.")), any(InlineKeyboardMarkup.class));
     }
 
     // Два независимых изменения типов сохраняют остальные связи и не позволяют удалить последний тип.
@@ -844,6 +867,11 @@ class SqliteChallengeIntegrationTest {
         participants.save(participant);
     }
 
+    private void stubSuccessfulCatalogScreen() {
+        when(telegram.sendTextWithResult(eq(FIRST_USER), anyString(), any(InlineKeyboardMarkup.class))).thenReturn(new SentMessageInfo(49, null));
+        when(telegram.editText(eq(FIRST_USER), eq(49), anyString(), any(InlineKeyboardMarkup.class))).thenReturn(true);
+    }
+
     private void stubSuccessfulGroupMessages() {
         when(telegram.sendTextWithResult(eq(GROUP_CHAT), anyString())).thenReturn(new SentMessageInfo(11, null));
         when(telegram.sendVideo(eq(GROUP_CHAT), any(), anyString())).thenReturn(new SentMessageInfo(12, "telegram-file"));
@@ -864,7 +892,7 @@ class SqliteChallengeIntegrationTest {
             SqliteConfiguration.class, LocalizationConfig.class, BotMessages.class, DailyRunner.class, ExerciseSelector.class,
             RepsCalculator.class, ChallengeKeyboardFactory.class, UserReminderService.class, UserService.class, CsvImporter.class,
             ExerciseFeedbackService.class, ExerciseAlternativeService.class, PersonalExerciseSender.class, ExerciseFeedbackKeyboard.class,
-            ExerciseCatalogEditor.class, ExerciseEditorKeyboard.class, ConversationService.class, ChallengeAdminService.class,
+            ExerciseCatalogEditor.class, ExerciseEditorKeyboard.class, CatalogScreen.class, ConversationService.class, ChallengeAdminService.class,
             AdminKeyboardFactory.class, UserKeyboardFactory.class, ChallengeSummaryBuilder.class, MessageHandlerProvider.class,
             AdminAwaitTimezoneMessageHandler.class, AdminAwaitDifficultyMessageHandler.class, AdminAwaitTypesPerDayMessageHandler.class,
             AdminAwaitRestDayFrequencyMessageHandler.class, AdminAwaitConfirmationMessageHandler.class

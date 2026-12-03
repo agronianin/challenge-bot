@@ -125,7 +125,8 @@ public class AdminKeyboardFactory {
                             .callbackData(CHALLENGE_REPUBLISH_LAST_DAY_CALLBACK_PREFIX + challenge.id())
             );
         }
-        return markup;
+        return markup.addRow(new InlineKeyboardButton(botMessages.text(locale, "menu.admin.back_to_main"))
+                .callbackData(UserKeyboardFactory.USER_MENU_OPEN_ADMIN_SECTION_CALLBACK));
     }
 
     public InlineKeyboardMarkup confirmDeleteChallengeKeyboard(Locale locale, int challengeId) {

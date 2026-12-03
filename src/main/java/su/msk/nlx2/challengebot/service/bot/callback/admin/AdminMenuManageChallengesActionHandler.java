@@ -18,6 +18,6 @@ public class AdminMenuManageChallengesActionHandler extends AdminMenuActionHandl
 
     @Override
     public void handle(AdminMenuActionContext context) {
-        privateChatUpdateHandler.showManageChallenges(context.privateChatId(), context.user().getLocale());
+        privateChatUpdateHandler.showManageChallenges(context.privateChatId(), context.messageId(), context.user().getLocale());
     }
 }

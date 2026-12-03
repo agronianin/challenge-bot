@@ -18,6 +18,6 @@ public class AdminMenuBackToMainActionHandler extends AdminMenuActionHandler {
 
     @Override
     public void handle(AdminMenuActionContext context) {
-        privateChatUpdateHandler.showMainMenu(context.privateChatId(), context.user());
+        privateChatUpdateHandler.showMainMenu(context.privateChatId(), context.messageId(), context.user());
     }
 }

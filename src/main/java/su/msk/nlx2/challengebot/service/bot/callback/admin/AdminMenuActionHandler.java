@@ -3,6 +3,7 @@ package su.msk.nlx2.challengebot.service.bot.callback.admin;
 import com.pengrad.telegrambot.model.request.Keyboard;
 import lombok.Setter;
 import org.springframework.beans.factory.annotation.Autowired;
+import su.msk.nlx2.challengebot.model.bot.SentMessageInfo;
 import su.msk.nlx2.challengebot.model.type.ConversationStep;
 import su.msk.nlx2.challengebot.service.BotMessages;
 import su.msk.nlx2.challengebot.service.bot.MessageSender;
@@ -28,7 +29,11 @@ public abstract class AdminMenuActionHandler {
 
     protected void startConversation(AdminMenuActionContext context, ConversationStep step, String textKey, Keyboard keyboard) {
         conversationService.start(context.user().getTgId(), step);
-        messageSender.sendText(context.privateChatId(), botMessages.text(context.user().getLocale(), textKey), keyboard);
+        long chatId = context.privateChatId();
+        SentMessageInfo prompt = messageSender.sendTextWithResult(chatId, botMessages.text(context.getLocale(), textKey), keyboard);
+        if (prompt.messageId() != null && context.messageId() != null && !messageSender.deleteMessage(chatId, context.messageId())) {
+            messageSender.clearInlineKeyboard(chatId, context.messageId());
+        }
     }
 
     public abstract String callbackData();

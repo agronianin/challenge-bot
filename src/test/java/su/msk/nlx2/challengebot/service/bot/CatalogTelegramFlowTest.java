@@ -3,6 +3,7 @@ package su.msk.nlx2.challengebot.service.bot;
 import com.pengrad.telegrambot.TelegramBot;
 import com.pengrad.telegrambot.model.request.InlineKeyboardButton;
 import com.pengrad.telegrambot.model.request.InlineKeyboardMarkup;
+import com.pengrad.telegrambot.model.request.Keyboard;
 import com.pengrad.telegrambot.model.request.ReplyKeyboardMarkup;
 import com.pengrad.telegrambot.model.request.ReplyKeyboardRemove;
 import com.pengrad.telegrambot.utility.BotUtils;
@@ -28,6 +29,7 @@ import su.msk.nlx2.challengebot.service.UserService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
@@ -65,7 +67,7 @@ class CatalogTelegramFlowTest {
         registry.add("challenge.bot.token", () -> "");
     }
 
-    // Участник открывает карточку. Администратор выключает упражнение, и устаревшая кнопка участника больше его не открывает.
+    // Участник открывает карточку. Администратор выключает упражнение на том же экране, и участнику карточка становится недоступна.
     @Test
     void browsesAndChangesAvailabilityThroughTelegramButtons() {
         jdbc.update("INSERT INTO tg_user(tg_id, max_pull_ups, max_push_ups, role) VALUES (41, 5, 12, 'USER'), (42, 10, 20, 'ADMIN')");
@@ -85,6 +87,8 @@ class CatalogTelegramFlowTest {
         click(42, callbackEnding(":enabled"));
         click(42, callbackEnding(":false"));
         assertThat(jdbc.queryForObject("SELECT enabled FROM exercise WHERE id = 71", Boolean.class)).isFalse();
+        verify(sender, times(5)).editText(eq(42L), eq(2), anyString(), any(InlineKeyboardMarkup.class));
+        verify(sender, never()).sendTextWithResult(eq(42L), anyString(), any(Keyboard.class));
         click(41, oldCard);
         assertThat(buttonLabels()).containsExactly("К списку");
         click(41, button("К списку"));
@@ -216,6 +220,10 @@ class CatalogTelegramFlowTest {
             keyboard = call.getArgument(2);
             return null;
         }).when(sender).sendText(anyLong(), anyString(), any(InlineKeyboardMarkup.class));
+        doAnswer(call -> {
+            keyboard = call.getArgument(3);
+            return true;
+        }).when(sender).editText(anyLong(), anyInt(), anyString(), any(InlineKeyboardMarkup.class));
     }
 
     private void start(int user) {

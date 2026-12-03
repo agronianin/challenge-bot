@@ -5,8 +5,11 @@ import com.pengrad.telegrambot.model.request.InlineKeyboardMarkup;
 import com.pengrad.telegrambot.model.request.Keyboard;
 import com.pengrad.telegrambot.model.request.ParseMode;
 import com.pengrad.telegrambot.request.DeleteMessage;
+import com.pengrad.telegrambot.request.EditMessageReplyMarkup;
+import com.pengrad.telegrambot.request.EditMessageText;
 import com.pengrad.telegrambot.request.SendMessage;
 import com.pengrad.telegrambot.request.SendVideo;
+import com.pengrad.telegrambot.response.BaseResponse;
 import com.pengrad.telegrambot.response.SendResponse;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -94,6 +97,24 @@ public class MessageSender {
 
     public boolean deleteMessage(long chatId, int messageId) {
         return bot.execute(new DeleteMessage(chatId, messageId)).isOk();
+    }
+
+    public boolean editText(long chatId, int messageId, String html, InlineKeyboardMarkup keyboard) {
+        EditMessageText request = new EditMessageText(chatId, messageId, html).parseMode(ParseMode.HTML);
+        if (keyboard != null) {
+            request.replyMarkup(keyboard);
+        }
+        return isEditApplied(bot.execute(request));
+    }
+
+    public boolean clearInlineKeyboard(long chatId, int messageId) {
+        EditMessageReplyMarkup request = new EditMessageReplyMarkup(chatId, messageId).replyMarkup(new InlineKeyboardMarkup());
+        return isEditApplied(bot.execute(request));
+    }
+
+    private static boolean isEditApplied(BaseResponse response) {
+        return response.isOk() || (response.errorCode() == 400 && response.description() != null
+                && response.description().contains("message is not modified"));
     }
 
     private SentMessageInfo toSentMessageInfo(SendResponse response, String fileId) {

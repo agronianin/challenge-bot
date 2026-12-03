@@ -11,6 +11,7 @@ import org.springframework.stereotype.Component;
 import su.msk.nlx2.challengebot.model.Exercise;
 import su.msk.nlx2.challengebot.model.ExerciseType;
 import su.msk.nlx2.challengebot.model.message.ExerciseEditState;
+import su.msk.nlx2.challengebot.model.message.ExerciseEditState.CatalogPosition;
 import su.msk.nlx2.challengebot.model.type.ExerciseEditField;
 import su.msk.nlx2.challengebot.service.BotMessages;
 
@@ -30,6 +31,11 @@ public class ExerciseEditorKeyboard {
             }
         }
         return keyboard.addRow(button(locale, state, "card", "card"));
+    }
+
+    public InlineKeyboardMarkup backToList(Locale locale, CatalogPosition position) {
+        String callback = ExerciseCatalogKeyboardFactory.PREFIX + "list:" + position.type() + ":" + position.page();
+        return new InlineKeyboardMarkup(new InlineKeyboardButton(messages.text(locale, "catalog.back")).callbackData(callback));
     }
 
     public String fieldLabel(Locale locale, Exercise exercise, ExerciseEditField field) {

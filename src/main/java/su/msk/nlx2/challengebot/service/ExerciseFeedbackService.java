@@ -27,7 +27,7 @@ public class ExerciseFeedbackService {
     @Transactional
     public PersonalExercise issue(DayExercise assignment, TgUser user) {
         Exercise original = assignment.getExercise();
-        Exercise exercise = resolve(original, user, new HashSet<>()).orElse(null);
+        Exercise exercise = resolve(original, assignment.getId(), user, new HashSet<>()).orElse(null);
         boolean substituted = exercise == null || !exercise.getId().equals(original.getId());
         if (substituted) {
             preferences.retirePreviousAssignment(user.getId(), original.getId(), assignment.getId());
@@ -53,9 +53,9 @@ public class ExerciseFeedbackService {
         return preferences.chooseReplacement(user.getId(), exerciseId, assignmentId, null) > 0;
     }
 
-    public Optional<Exercise> alternative(int exerciseId, TgUser user) {
-        return exercises.findById(exerciseId).flatMap(exercise -> resolveAlternative(
-                exercise, preference(exercise, user), user, new HashSet<>(Set.of(exerciseId))));
+    public Optional<Exercise> alternative(int assignmentId, int exerciseId, TgUser user) {
+        return exercises.findById(exerciseId).flatMap(alternatives::findAlternative)
+                .flatMap(exercise -> resolve(exercise, assignmentId, user, new HashSet<>(Set.of(exerciseId))));
     }
 
     @Transactional
@@ -64,7 +64,7 @@ public class ExerciseFeedbackService {
         if (current == null || !Objects.equals(current.assignmentId(), assignmentId) || !current.alternativeOpen()) {
             return null;
         }
-        Exercise replacement = alternative(exerciseId, user).filter(exercise -> exercise.getId().equals(alternativeId)).orElse(null);
+        Exercise replacement = alternative(assignmentId, exerciseId, user).filter(exercise -> exercise.getId().equals(alternativeId)).orElse(null);
         if (replacement == null) {
             return null;
         }
@@ -83,23 +83,20 @@ public class ExerciseFeedbackService {
         return new PersonalExercise(exercise, repsCalculator.calculatePersonalReps(exercise, user, multiplier), replacement);
     }
 
-    private Optional<Exercise> resolve(Exercise exercise, TgUser user, Set<Integer> seen) {
+    private Optional<Exercise> resolve(Exercise exercise, int assignmentId, TgUser user, Set<Integer> seen) {
         if (!seen.add(exercise.getId())) {
             return Optional.empty();
         }
         ExercisePreference personal = preference(exercise, user);
-        if (personal.needsAlternative() || Integer.valueOf(0).equals(repsCalculator.anchorMaximum(exercise, user))) {
-            return resolveAlternative(exercise, personal, user, seen);
+        if (Objects.equals(personal.assignmentId(), assignmentId) && personal.needsAlternative()) {
+            return Optional.ofNullable(personal.replacementId()).flatMap(exercises::findById)
+                    .filter(replacement -> alternatives.isValidAlternative(exercise, replacement))
+                    .flatMap(replacement -> resolve(replacement, assignmentId, user, seen));
+        }
+        if (Integer.valueOf(0).equals(repsCalculator.anchorMaximum(exercise, user))) {
+            return alternatives.findAlternative(exercise).flatMap(replacement -> resolve(replacement, assignmentId, user, seen));
         }
         return Optional.of(exercise);
-    }
-
-    private Optional<Exercise> resolveAlternative(Exercise source, ExercisePreference personal, TgUser user, Set<Integer> seen) {
-        // Повторно проверяем выбор после правок каталога, иначе ищем действующий вариант.
-        Optional<Exercise> saved = Optional.ofNullable(personal.replacementId()).flatMap(exercises::findById)
-                .filter(exercise -> alternatives.isValidAlternative(source, exercise));
-        return saved.flatMap(exercise -> resolve(exercise, user, seen))
-                .or(() -> alternatives.findAlternative(source).flatMap(exercise -> resolve(exercise, user, seen)));
     }
 
     private ExercisePreference preference(Exercise exercise, TgUser user) {

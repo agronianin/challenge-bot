@@ -30,9 +30,9 @@ class ExercisePreferenceMigrationTest {
     @TempDir
     Path directory;
 
-    // Назначения переходят между программами, оценка применяется один раз, а удаление дня сохраняет предпочтения пользователя.
+    // Оценка применяется один раз, замена привязана к назначению, а удаление дня сохраняет коэффициент пользователя.
     @Test
-    void ratesLatestIssuedAssignmentAndKeepsPreferencesAfterDeletion() throws Exception {
+    void ratesLatestIssuedAssignmentAndKeepsMultiplierAfterDeletion() throws Exception {
         try (HikariDataSource pool = open(url())) {
             JdbcTemplate db = new JdbcTemplate(pool);
             insertFixtures(db);
@@ -60,10 +60,16 @@ class ExercisePreferenceMigrationTest {
                 assertThat(preferences.chooseReplacement(1, 1, 2, 2)).isZero();
                 assertThat(preferences.chooseReplacement(1, 1, 3, 2)).isOne();
                 assertThat(preferences.chooseReplacement(1, 1, 3, null)).isZero();
+                assertThat(preferences.issue(1, 1, 3)).isOne();
+                assertThat(preferences.find(1, 1).orElseThrow().replacementId()).isEqualTo(2);
                 assertThat(preferences.issue(1, 1, 2)).isOne();
+                ExercisePreference reissued = preferences.find(1, 1).orElseThrow();
+                assertThat(reissued.needsAlternative()).isFalse();
+                assertThat(reissued.replacementId()).isNull();
+                assertThat(reissued.multiplier()).isEqualByComparingTo("1.32");
                 assertThat(preferences.markUnavailable(1, 1, 2)).isOne();
                 assertThat(preferences.chooseReplacement(1, 1, 2, null)).isOne();
-                assertThat(preferences.find(1, 1).orElseThrow().replacementId()).isEqualTo(2);
+                assertThat(preferences.find(1, 1).orElseThrow().replacementId()).isNull();
                 assertThat(preferences.issue(1, 1, 3)).isOne();
                 assertThat(preferences.markUnavailable(1, 1, 3)).isOne();
             }
@@ -72,8 +78,6 @@ class ExercisePreferenceMigrationTest {
                 ExercisePreferenceRepository preferences = session.getMapper(ExercisePreferenceRepository.class);
                 ExercisePreference preference = preferences.find(1, 1).orElseThrow();
                 assertThat(preference.multiplier()).isEqualByComparingTo("1.32");
-                assertThat(preference.replacementId()).isEqualTo(2);
-                assertThat(preference.needsAlternative()).isTrue();
                 assertThat(preference.assignmentId()).isNull();
                 assertThat(preference.alternativeOpen()).isFalse();
                 assertThat(preferences.markUnavailable(1, 1, 3)).isZero();
@@ -82,12 +86,13 @@ class ExercisePreferenceMigrationTest {
                 assertThat(preferences.markUnavailable(1, 1, 2)).isOne();
                 preferences.retirePreviousAssignment(1, 1, 2);
                 assertThat(preferences.find(1, 1).orElseThrow().alternativeOpen()).isTrue();
+                assertThat(preferences.chooseReplacement(1, 1, 2, 2)).isOne();
                 preferences.retirePreviousAssignment(1, 1, 1);
                 ExercisePreference retired = preferences.find(1, 1).orElseThrow();
                 assertThat(retired.assignmentId()).isNull();
                 assertThat(retired.alternativeOpen()).isFalse();
-                assertThat(retired.needsAlternative()).isTrue();
-                assertThat(retired.replacementId()).isEqualTo(2);
+                assertThat(retired.needsAlternative()).isFalse();
+                assertThat(retired.replacementId()).isNull();
                 assertThat(retired.multiplier()).isEqualByComparingTo("1.32");
                 assertThat(preferences.chooseReplacement(1, 1, 2, null)).isZero();
             }

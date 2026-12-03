@@ -32,8 +32,10 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 // Проходит путь от Telegram update до SQLite с реальной маршрутизацией и локализацией кнопок.
@@ -133,7 +135,7 @@ class CatalogTelegramFlowTest {
         assertThat(participation.join(legacy, 99).status()).isEqualTo(ChallengeJoinStatus.PROGRAM_NOT_FOUND);
     }
 
-    // Оценка из группы отклоняется. В личке после «Нет» бот выдаёт замену, оценка которой меняет нагрузку следующего дня.
+    // В личке замена действует в текущем задании. В следующий день бот снова выдаёт оригинал с его коэффициентом.
     @Test
     void offersAndRatesAnEasierExerciseInTheParticipantsPrivateChat() {
         String today = LocalDate.now(ZoneOffset.UTC).toString();
@@ -147,13 +149,16 @@ class CatalogTelegramFlowTest {
         jdbc.update("INSERT INTO program_day (id, program_id, day_index, date, status) VALUES (76, 75, 1, ?, 'published')", today);
         jdbc.update("INSERT INTO program_participant (program_id, user_id, joined_at, active) VALUES (75, 73, CURRENT_TIMESTAMP, 1)");
         jdbc.update("INSERT INTO day_exercise (id, program_day_id, exercise_id, reps) VALUES (77, 76, 74, 10)");
+        jdbc.update("INSERT INTO exercise_preference (user_id, exercise_id, multiplier) VALUES (73, 74, 1.5)");
+        TgUser participant = users.getRequiredByTgId(73L);
+        Locale locale = Locale.forLanguageTag("ru");
         captureInlineKeyboard();
         doAnswer(call -> {
             keyboard = call.getArgument(4);
             return null;
         }).when(sender).sendVideo(eq(73L), any(), anyString(), anyString(), any(InlineKeyboardMarkup.class));
 
-        assertThat(daily.sendCurrentPublishedDayToUser(75, users.getRequiredByTgId(73L), Locale.forLanguageTag("ru"))).isTrue();
+        assertThat(daily.sendCurrentPublishedDayToUser(75, participant, locale)).isTrue();
         assertThat(buttonLabels()).containsExactly("Очень легко", "Легко", "В самый раз", "Тяжело", "Очень тяжело");
         String initialRating = button("Очень тяжело");
         // В группе те же данные кнопки не должны даже открыть личное уточнение.
@@ -169,12 +174,25 @@ class CatalogTelegramFlowTest {
         String replacementRating = button("Очень легко");
         click(73, replacementRating);
         click(73, replacementRating);
+        assertThat(daily.sendCurrentPublishedDayToUser(75, participant, locale)).isTrue();
+        verify(sender).sendVideo(eq(73L), any(), contains("Подтягивания с опорой ногами"), anyString(), isNull());
 
         // Переносим первый опубликованный день в прошлое, сохраняя выданное упражнение и отзыв.
         jdbc.update("UPDATE program_day SET date = date(?, '-1 day') WHERE id = 76", today);
         jdbc.update("INSERT INTO program_day (id, program_id, day_index, date, status) VALUES (78, 75, 2, ?, 'published')", today);
         jdbc.update("INSERT INTO day_exercise (id, program_day_id, exercise_id, reps) VALUES (79, 78, 74, 10)");
-        assertThat(daily.sendCurrentPublishedDayToUser(75, users.getRequiredByTgId(73L), Locale.forLanguageTag("ru"))).isTrue();
+        assertThat(daily.sendCurrentPublishedDayToUser(75, participant, locale)).isTrue();
+        verify(sender, times(2)).sendVideo(
+                eq(73L),
+                any(),
+                contains("<b>Подтягивания</b>\nКоличество: 5"),
+                anyString(),
+                any(InlineKeyboardMarkup.class)
+        );
+        assertThat(buttonLabels()).containsExactly("Очень легко", "Легко", "В самый раз", "Тяжело", "Очень тяжело");
+        click(73, button("Очень тяжело"));
+        click(73, button("Нет"));
+        click(73, buttons().getFirst().callbackData());
         verify(sender).sendVideo(
                 eq(73L),
                 any(),

@@ -13,7 +13,8 @@
     </resultMap>
 
     <select id="find" resultMap="exercisePreference">
-        SELECT multiplier, replacement_id, needs_alternative, assignment_id, rated,
+        SELECT multiplier, CASE WHEN assignment_id IS NOT NULL THEN replacement_id END AS replacement_id,
+            (needs_alternative AND assignment_id IS NOT NULL) AS needs_alternative, assignment_id, rated,
             (alternative_open AND assignment_id IS NOT NULL) AS alternative_open
         FROM exercise_preference
         WHERE user_id = #{userId} AND exercise_id = #{exerciseId}
@@ -39,6 +40,10 @@
         ON CONFLICT (user_id, exercise_id) DO UPDATE SET
             assignment_id = excluded.assignment_id,
             rated = CASE WHEN exercise_preference.assignment_id = excluded.assignment_id THEN exercise_preference.rated ELSE 0 END,
+            replacement_id = CASE WHEN exercise_preference.assignment_id = excluded.assignment_id THEN exercise_preference.replacement_id END,
+            needs_alternative = CASE
+                WHEN exercise_preference.assignment_id = excluded.assignment_id THEN exercise_preference.needs_alternative ELSE 0
+            END,
             alternative_open = CASE
                 WHEN exercise_preference.assignment_id = excluded.assignment_id THEN exercise_preference.alternative_open ELSE 0
             END
@@ -46,7 +51,7 @@
 
     <update id="retirePreviousAssignment">
         UPDATE exercise_preference
-        SET assignment_id = NULL, alternative_open = 0
+        SET assignment_id = NULL, replacement_id = NULL, needs_alternative = 0, alternative_open = 0
         WHERE user_id = #{userId} AND exercise_id = #{exerciseId} AND assignment_id &lt;&gt; #{currentAssignmentId}
     </update>
 
@@ -64,7 +69,7 @@
 
     <update id="chooseReplacement">
         UPDATE exercise_preference
-        SET replacement_id = coalesce(#{replacementId,jdbcType=INTEGER}, replacement_id), alternative_open = 0
+        SET replacement_id = #{replacementId,jdbcType=INTEGER}, alternative_open = 0
         WHERE user_id = #{userId} AND exercise_id = #{exerciseId} AND assignment_id = #{assignmentId} AND alternative_open = 1
     </update>
 </mapper>

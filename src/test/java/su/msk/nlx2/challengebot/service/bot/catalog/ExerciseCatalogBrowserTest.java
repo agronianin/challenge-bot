@@ -1,21 +1,25 @@
 package su.msk.nlx2.challengebot.service.bot.catalog;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.pengrad.telegrambot.model.request.InlineKeyboardButton;
 import com.pengrad.telegrambot.model.request.InlineKeyboardMarkup;
-import com.pengrad.telegrambot.model.request.Keyboard;
+import com.pengrad.telegrambot.model.request.ForceReply;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
@@ -43,39 +47,52 @@ import su.msk.nlx2.challengebot.service.bot.keyboard.UserKeyboardFactory;
 // Проверяем каталог в личке через кнопки меню, фильтра, страниц и карточки.
 class ExerciseCatalogBrowserTest {
     private static final long CHAT_ID = 101L;
+    private static final int MENU_ID = 15;
+    private static final int EDITOR_ID = 16;
     private static final String TYPE = "Balance: равновесие & координация (длинное название для проверки лимита Telegram)";
     private final ExerciseRepository repository = mock(ExerciseRepository.class);
     private final MessageSender sender = mock(MessageSender.class);
     private final BotMessages messages = messages();
     private final ExerciseCatalogKeyboardFactory keyboards = new ExerciseCatalogKeyboardFactory(messages);
-    private final ExerciseCatalogBrowser browser = new ExerciseCatalogBrowser(repository, messages, sender, keyboards);
+    private final CatalogScreen screen = new CatalogScreen(sender);
+    private final ExerciseCatalogBrowser browser = new ExerciseCatalogBrowser(repository, messages, screen, keyboards);
     private final ConversationService conversations = new ConversationService();
-    private final ExerciseCatalogActionHandler handler = new ExerciseCatalogActionHandler(browser, conversations);
+    private final ExerciseCatalogEditor editor = new ExerciseCatalogEditor(
+            repository,
+            mock(ExerciseTypeRepository.class),
+            mock(TransactionTemplate.class),
+            conversations,
+            sender,
+            messages,
+            new ExerciseEditorKeyboard(messages),
+            browser,
+            new ExerciseAlternativeService(repository),
+            screen
+    );
+    private final ExerciseCatalogActionHandler handler = new ExerciseCatalogActionHandler(browser, editor);
+
+    @BeforeEach
+    void openMenu() {
+        screen.open(CHAT_ID, MENU_ID);
+        when(sender.editText(eq(CHAT_ID), eq(MENU_ID), anyString(), any(InlineKeyboardMarkup.class))).thenReturn(true);
+    }
 
     // Администратор открывает вторую страницу по типу и возвращается на неё через редактор и карточку.
     @Test
     void returnsToTheSameFilteredPage() {
         TgUser user = user(UserRole.ADMIN);
-        ExerciseCatalogEditor editor = new ExerciseCatalogEditor(
-                repository,
-                mock(ExerciseTypeRepository.class),
-                mock(TransactionTemplate.class),
-                conversations,
-                sender,
-                messages,
-                new ExerciseEditorKeyboard(messages),
-                browser,
-                new ExerciseAlternativeService(repository)
-        );
         List<Exercise> exercises = new ArrayList<>();
         for (int id = 1; id <= 9; id++) {
             exercises.add(exercise(id, "Balance 0" + id, TYPE, true));
         }
         Exercise last = exercises.getLast();
+        last.setFileId("balance-video");
+        when(sender.sendVideo(CHAT_ID, last, "", "Video is unavailable.")).thenReturn(new SentMessageInfo(25, "balance-video"));
         exercises.add(exercise(10, "Other type", "Mobility", true));
         exercises.add(exercise(11, "Disabled", "Mobility", false));
         when(repository.findAll()).thenReturn(exercises);
         when(repository.findById(last.getId())).thenReturn(Optional.of(last));
+        stubEditor();
         InOrder sent = inOrder(sender);
 
         InlineKeyboardMarkup mainMenu = new UserKeyboardFactory(messages).mainMenu(user.getLocale(), user.isAdmin(), false);
@@ -93,15 +110,19 @@ class ExerciseCatalogBrowserTest {
         handler.handle(CHAT_ID, user, callback(second, "Balance 09"));
         InlineKeyboardMarkup card = nextKeyboard(sent, null);
         editor.handle(CHAT_ID, user, callback(card, "Edit"));
-        InlineKeyboardMarkup edit = nextKeyboard(sent, null);
+        InlineKeyboardMarkup edit = openedEditor(sent);
         editor.handle(CHAT_ID, user, callback(edit, "Calculation mode"));
-        InlineKeyboardMarkup mode = nextKeyboard(sent, "Calculation mode\nCurrent value: Calculated");
+        InlineKeyboardMarkup mode = editedKeyboard(sent, EDITOR_ID, "Calculation mode\nCurrent value: Dynamic");
         editor.handle(CHAT_ID, user, callback(mode, "Cancel"));
-        InlineKeyboardMarkup returned = nextKeyboard(sent, null);
+        InlineKeyboardMarkup returned = editedKeyboard(sent, EDITOR_ID, null);
         editor.handle(CHAT_ID, user, callback(returned, "← Back to exercise"));
-        InlineKeyboardMarkup restored = nextKeyboard(sent, null);
-        handler.handle(CHAT_ID, user, callback(restored, "Back to list"));
+        verify(sender).deleteMessage(CHAT_ID, EDITOR_ID);
+        verify(sender, never()).deleteMessage(CHAT_ID, 25);
+        handler.handle(CHAT_ID, user, callback(card, "Back to list"));
         assertThat(buttonLabels(nextKeyboard(sent, title + " · page 2 of 2"))).isEqualTo(buttonLabels(second));
+        verify(sender).sendVideo(CHAT_ID, last, "", "Video is unavailable.");
+        verify(sender).deleteMessage(CHAT_ID, 25);
+        verify(sender).sendTextWithResult(eq(CHAT_ID), anyString(), any(InlineKeyboardMarkup.class));
     }
 
     // Старый фильтр по удалённому типу возвращает к выбору актуальных типов.
@@ -120,7 +141,7 @@ class ExerciseCatalogBrowserTest {
         assertThat(buttonLabels(current)).contains("All exercises", "Mobility").doesNotContain(TYPE);
     }
 
-    // Пользователь видит карточку и видео, администратор также получает путь, file_id и ID настроенной замены.
+    // Карточка и редактор показывают нагрузку выбранного режима, технические сведения доступны администратору.
     @Test
     void videoDetailsAndEditingAreRestrictedToAdmins() {
         Exercise exercise = exercise(13, "One < two", "Mobility", true);
@@ -136,32 +157,45 @@ class ExerciseCatalogBrowserTest {
         exercise.setFileId("fixture-file-id");
         when(sender.sendVideo(CHAT_ID, exercise, "", "Video is unavailable.")).thenReturn(new SentMessageInfo(25, "fixture-file-id"));
         when(repository.findById(13)).thenReturn(Optional.of(exercise));
+        stubEditor();
         InOrder sent = inOrder(sender);
 
         browser.showCard(CHAT_ID, user(UserRole.USER), 13);
         sent.verify(sender).sendVideo(CHAT_ID, exercise, "", "Video is unavailable.");
         ArgumentCaptor<String> text = ArgumentCaptor.forClass(String.class);
-        ArgumentCaptor<Keyboard> keys = ArgumentCaptor.forClass(Keyboard.class);
-        sent.verify(sender).sendText(eq(CHAT_ID), text.capture(), keys.capture());
+        ArgumentCaptor<InlineKeyboardMarkup> keys = ArgumentCaptor.forClass(InlineKeyboardMarkup.class);
+        sent.verify(sender).editText(eq(CHAT_ID), eq(MENU_ID), text.capture(), keys.capture());
         assertThat(text.getValue()).contains(
-                "One &lt; two", "Types: Mobility", "Base load: 10", "Calculation mode: Fixed", "Fixed standard load: 15", "Load unit: Seconds",
+                "One &lt; two", "Types: Mobility", "Calculation mode: Fixed", "Fixed standard load: 15", "Load unit: Seconds",
                 "Enabled: Yes", "Selection group: 2", "Difficulty: 4/5", "Keep your hands &amp; feet steady."
-        ).doesNotContain("./videos/example.mp4", "fixture-file-id", "Configured alternative ID:");
-        assertThat(buttonLabels((InlineKeyboardMarkup) keys.getValue())).containsExactly("Back to list");
+        ).doesNotContain("Base load:", "./videos/example.mp4", "fixture-file-id", "Configured alternative ID:");
+        assertThat(buttonLabels(keys.getValue())).containsExactly("Back to list");
 
+        TgUser admin = user(UserRole.ADMIN);
+        editor.handle(CHAT_ID, admin, "xed:open:13");
+        assertThat(buttonLabels(openedEditor(sent))).contains("Fixed standard load").doesNotContain("Base amount");
+        editor.close(CHAT_ID);
+
+        // Старая динамическая запись хранит базу 10 и добавку 15, которые должны отображаться одним числом.
         exercise.setStaticReps(false);
-        browser.showCard(CHAT_ID, user(UserRole.ADMIN), 13);
-        sent.verify(sender).sendVideo(CHAT_ID, exercise, "", "Video is unavailable.");
-        sent.verify(sender).sendText(eq(CHAT_ID), text.capture(), keys.capture());
+        browser.showCard(CHAT_ID, admin, 13);
+        sent.verify(sender).editText(eq(CHAT_ID), eq(MENU_ID), text.capture(), keys.capture());
         assertThat(text.getValue()).contains(
-                "Calculation mode: Calculated",
-                "Constant amount added to calculated load: 15",
+                "Calculation mode: Dynamic",
+                "Base load: 25",
                 "Exercise ID: 13",
                 "Video path: ./videos/example.mp4",
                 "Telegram file_id: fixture-file-id",
                 "Configured alternative ID: 8"
-        );
-        assertThat(callback((InlineKeyboardMarkup) keys.getValue(), "Edit")).isEqualTo("xed:open:13");
+        ).doesNotContain("Constant amount", "Fixed standard load:");
+        assertThat(callback(keys.getValue(), "Edit")).isEqualTo("xed:open:13");
+
+        editor.handle(CHAT_ID, admin, callback(keys.getValue(), "Edit"));
+        InlineKeyboardMarkup edit = openedEditor(sent);
+        assertThat(buttonLabels(edit)).contains("Base amount").doesNotContain("Constant amount added to base load", "Fixed standard load");
+        when(sender.sendTextWithResult(eq(CHAT_ID), anyString(), any(ForceReply.class))).thenReturn(new SentMessageInfo(26, null));
+        editor.handle(CHAT_ID, admin, callback(edit, "Base amount"));
+        editedKeyboard(sent, EDITOR_ID, "Base amount\nCurrent value: 25");
     }
 
     // Выключенное упражнение скрыто даже по прямой кнопке, а у администратора отмечено в списке.
@@ -185,10 +219,43 @@ class ExerciseCatalogBrowserTest {
         assertThat(callback(nextKeyboard(sent, null), "Edit")).isEqualTo("xed:open:7");
     }
 
+    // Если Telegram отклоняет правку, каталог заменяет экран и снимает кнопки с недоступного для удаления сообщения.
+    @Test
+    void replacesAnUneditableScreenOnlyOnce() {
+        int replacementId = 16;
+        TgUser user = user(UserRole.ADMIN);
+        when(sender.editText(eq(CHAT_ID), eq(MENU_ID), anyString(), any(InlineKeyboardMarkup.class))).thenReturn(false);
+        when(sender.sendTextWithResult(eq(CHAT_ID), anyString(), any(InlineKeyboardMarkup.class)))
+                .thenReturn(new SentMessageInfo(replacementId, null));
+        when(sender.editText(eq(CHAT_ID), eq(replacementId), anyString(), any(InlineKeyboardMarkup.class))).thenReturn(true);
+
+        handler.handle(CHAT_ID, user, ExerciseCatalogKeyboardFactory.OPEN);
+        handler.handle(CHAT_ID, user, "xca:types:0");
+
+        verify(sender).sendTextWithResult(eq(CHAT_ID), anyString(), any(InlineKeyboardMarkup.class));
+        verify(sender).clearInlineKeyboard(CHAT_ID, MENU_ID);
+        verify(sender).editText(eq(CHAT_ID), eq(replacementId), eq("Choose an exercise type · page 1 of 1"), any(InlineKeyboardMarkup.class));
+    }
+
+    private void stubEditor() {
+        when(sender.sendTextWithResult(eq(CHAT_ID), anyString(), any(InlineKeyboardMarkup.class))).thenReturn(new SentMessageInfo(EDITOR_ID, null));
+        when(sender.editText(eq(CHAT_ID), eq(EDITOR_ID), anyString(), any(InlineKeyboardMarkup.class))).thenReturn(true);
+    }
+
+    private InlineKeyboardMarkup openedEditor(InOrder sent) {
+        ArgumentCaptor<InlineKeyboardMarkup> keys = ArgumentCaptor.forClass(InlineKeyboardMarkup.class);
+        sent.verify(sender).sendTextWithResult(eq(CHAT_ID), anyString(), keys.capture());
+        return keys.getValue();
+    }
+
     private InlineKeyboardMarkup nextKeyboard(InOrder sent, String expectedText) {
-        ArgumentCaptor<Keyboard> keys = ArgumentCaptor.forClass(Keyboard.class);
-        sent.verify(sender).sendText(eq(CHAT_ID), expectedText == null ? anyString() : eq(expectedText), keys.capture());
-        return (InlineKeyboardMarkup) keys.getValue();
+        return editedKeyboard(sent, MENU_ID, expectedText);
+    }
+
+    private InlineKeyboardMarkup editedKeyboard(InOrder sent, int messageId, String expectedText) {
+        ArgumentCaptor<InlineKeyboardMarkup> keys = ArgumentCaptor.forClass(InlineKeyboardMarkup.class);
+        sent.verify(sender).editText(eq(CHAT_ID), eq(messageId), expectedText == null ? anyString() : eq(expectedText), keys.capture());
+        return keys.getValue();
     }
 
     private List<String> buttonLabels(InlineKeyboardMarkup keyboard) {

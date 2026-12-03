@@ -24,7 +24,9 @@ public class ChallengeSummaryBuilder {
                 Program.DEFAULT_EXERCISES_PER_DAY,
                 session.getTypesPerDay(),
                 session.getRestDayFrequency(),
-                session.getDifficulty()
+                session.getDifficulty(),
+                session.getDailyGrowthPercent(),
+                session.getRestRollbackPercent()
         );
     }
 }

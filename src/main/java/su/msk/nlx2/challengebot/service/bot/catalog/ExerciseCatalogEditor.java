@@ -40,6 +40,7 @@ public class ExerciseCatalogEditor {
     private final ExerciseEditorKeyboard keyboards;
     private final ExerciseCatalogBrowser browser;
     private final ExerciseAlternativeService alternatives;
+    private final CatalogScreen screen;
 
     public void handle(long chatId, TgUser user, String callbackData) {
         if (!user.isAdmin() || !Objects.equals(user.getTgId(), chatId)) {
@@ -55,7 +56,7 @@ public class ExerciseCatalogEditor {
             String type = parts.length == 5 ? parts[3] : "all";
             int page = parts.length == 5 ? parseInteger(parts[4], -1) : 0;
             if (id > 0 && page >= 0 && (type.equals("all") || type.matches("[0-9a-f]{32}"))) {
-                showMenu(chatId, locale, id, new CatalogPosition(type, page));
+                showMenu(chatId, locale, id, new CatalogPosition(type, page), null);
             }
             return;
         }
@@ -65,22 +66,24 @@ public class ExerciseCatalogEditor {
         ConversationSession session = currentSession(chatId);
         ExerciseEditState state = session == null ? null : session.getExerciseEdit();
         if (state == null || !state.token().equals(parts[1])) {
-            notify(chatId, locale, "expired");
             return;
         }
         String action = parts[2];
         if (state.field() == null) {
             if (action.equals("card")) {
-                conversations.clear(chatId, ConversationStep.EXERCISE_EDIT);
-                CatalogPosition position = state.catalogPosition();
-                browser.showCard(chatId, user, state.exercise().getId(), position.type(), position.page());
+                close(chatId);
             } else {
                 openField(chatId, locale, session, state, action);
             }
             return;
         }
         if (action.equals("cancel")) {
-            showMenu(chatId, locale, state.exercise().getId(), state.catalogPosition());
+            if (state.field() == ExerciseEditField.NEW_TYPE) {
+                deletePrompt(chatId, state);
+                showTypes(chatId, locale, session, state.exercise(), state.catalogPosition(), state.typeNames(), state.typePage(), null);
+            } else {
+                showMenu(chatId, locale, state.exercise().getId(), state.catalogPosition(), null);
+            }
         } else if (state.field() == ExerciseEditField.TYPES) {
             handleTypeAction(chatId, locale, session, state, action);
         } else {
@@ -98,48 +101,63 @@ public class ExerciseCatalogEditor {
             return;
         }
         if (!context.admin()) {
-            conversations.clear(chatId, ConversationStep.EXERCISE_EDIT);
+            close(chatId);
             return;
         }
         ExerciseEditState state = session.getExerciseEdit();
         if (state == null || state.promptMessageId() == null) {
-            notify(chatId, context.locale(), "use_buttons");
             return;
         }
         Message reply = context.message().replyToMessage();
         if (reply == null || !state.promptMessageId().equals(reply.messageId())) {
-            notify(chatId, context.locale(), "reply");
+            renderField(chatId, context.locale(), state, "reply");
             return;
         }
         applyInput(context, state);
+    }
+
+    public void close(long chatId) {
+        clearSession(chatId);
+        screen.closeEditor(chatId);
+    }
+
+    private void clearSession(long chatId) {
+        ConversationSession session = currentSession(chatId);
+        if (session != null) {
+            conversations.clear(chatId, ConversationStep.EXERCISE_EDIT);
+            deletePrompt(chatId, session.getExerciseEdit());
+        }
+    }
+
+    private void deletePrompt(long chatId, ExerciseEditState state) {
+        if (state != null && state.promptMessageId() != null) {
+            sender.deleteMessage(chatId, state.promptMessageId());
+        }
     }
 
     private ConversationSession currentSession(long chatId) {
         return conversations.find(chatId).filter(session -> session.getStep() == ConversationStep.EXERCISE_EDIT).orElse(null);
     }
 
-    private void showMenu(long chatId, Locale locale, int id, CatalogPosition position) {
+    private void showMenu(long chatId, Locale locale, int id, CatalogPosition position, String status) {
+        clearSession(chatId);
         Exercise exercise = exercises.findById(id).orElse(null);
         if (exercise == null) {
-            conversations.clear(chatId, ConversationStep.EXERCISE_EDIT);
-            notify(chatId, locale, "missing");
+            screen.showEditor(chatId, messages.text(locale, "editor.missing"), keyboards.backToList(locale, position));
             return;
         }
         ExerciseEditState state = new ExerciseEditState(token(), exercise, position, null, List.of(), 0, null);
         conversations.start(chatId, ConversationStep.EXERCISE_EDIT).setExerciseEdit(state);
         String name = displayValue(locale, exercise.getName(), 200);
         String title = messages.text(locale, "editor.menu", name, Integer.toString(id));
-        sender.sendText(chatId, title, keyboards.menu(locale, state));
+        screen.showEditor(chatId, withStatus(locale, title, status), keyboards.menu(locale, state));
     }
 
     private void openField(long chatId, Locale locale, ConversationSession session, ExerciseEditState state, String action) {
         for (ExerciseEditField field : ExerciseEditField.values()) {
-            if (field != ExerciseEditField.NEW_TYPE && field.key().equals(action)) {
-                if (field == ExerciseEditField.GROUP && Exercise.isBuiltInAlternativeGroup(state.exercise().normalizedSelectionGroup())) {
-                    return;
-                }
+            if (field.key().equals(action) && field.isAvailable(state.exercise())) {
                 if (field == ExerciseEditField.TYPES) {
-                    showTypes(chatId, locale, session, state.exercise(), state.catalogPosition(), types.findNames(), 0);
+                    showTypes(chatId, locale, session, state.exercise(), state.catalogPosition(), types.findNames(), 0, null);
                 } else {
                     showField(chatId, locale, session, state, field);
                 }
@@ -152,13 +170,10 @@ public class ExerciseCatalogEditor {
         String token = token();
         Exercise exercise = previous.exercise();
         CatalogPosition position = previous.catalogPosition();
-        ExerciseEditState state = new ExerciseEditState(token, exercise, position, field, List.of(), 0, null);
-        String title = keyboards.fieldLabel(locale, exercise, field);
-        if (field != ExerciseEditField.NEW_TYPE) {
-            title += "\n" + messages.text(locale, "editor.current", currentValue(locale, exercise, field));
-        }
+        deletePrompt(chatId, previous);
+        ExerciseEditState state = new ExerciseEditState(token, exercise, position, field, previous.typeNames(), previous.typePage(), null);
         session.setExerciseEdit(state);
-        sender.sendText(chatId, title, keyboards.field(locale, state));
+        renderField(chatId, locale, state, null);
         if (switch (field) {
             case MODE, UNIT, ENABLED, DIFFICULTY -> true;
             default -> false;
@@ -168,9 +183,19 @@ public class ExerciseCatalogEditor {
         String prompt = messages.text(locale, "editor.prompt." + field.key());
         Integer messageId = sender.sendTextWithResult(chatId, prompt, new ForceReply()).messageId();
         if (messageId == null) {
-            notify(chatId, locale, "prompt_failed");
+            renderField(chatId, locale, state, "prompt_failed");
         }
-        session.setExerciseEdit(new ExerciseEditState(token, exercise, position, field, List.of(), 0, messageId));
+        session.setExerciseEdit(new ExerciseEditState(token, exercise, position, field, state.typeNames(), state.typePage(), messageId));
+    }
+
+    private void renderField(long chatId, Locale locale, ExerciseEditState state, String status) {
+        Exercise exercise = state.exercise();
+        ExerciseEditField field = state.field();
+        String title = keyboards.fieldLabel(locale, field);
+        if (field != ExerciseEditField.NEW_TYPE) {
+            title += "\n" + messages.text(locale, "editor.current", currentValue(locale, exercise, field));
+        }
+        screen.showEditor(chatId, withStatus(locale, title, status), keyboards.field(locale, state));
     }
 
     private String currentValue(Locale locale, Exercise exercise, ExerciseEditField field) {
@@ -209,19 +234,22 @@ public class ExerciseCatalogEditor {
             Exercise exercise,
             CatalogPosition position,
             List<String> names,
-            int page
+            int page,
+            String status
     ) {
         ExerciseEditState state = new ExerciseEditState(token(), exercise, position, ExerciseEditField.TYPES, names, page, null);
         session.setExerciseEdit(state);
-        sender.sendText(chatId, messages.text(locale, "editor.type.choose"), keyboards.types(locale, state));
+        screen.showEditor(chatId, withStatus(locale, messages.text(locale, "editor.type.choose"), status), keyboards.types(locale, state));
     }
 
     private void handleTypeAction(long chatId, Locale locale, ConversationSession session, ExerciseEditState state, String action) {
         int page = state.typePage();
-        if (action.equals("next") && (page + 1) * ExerciseEditorKeyboard.TYPE_PAGE_SIZE < state.typeNames().size()) {
-            showTypes(chatId, locale, session, state.exercise(), state.catalogPosition(), state.typeNames(), page + 1);
+        if (action.equals("done")) {
+            close(chatId);
+        } else if (action.equals("next") && (page + 1) * ExerciseEditorKeyboard.TYPE_PAGE_SIZE < state.typeNames().size()) {
+            showTypes(chatId, locale, session, state.exercise(), state.catalogPosition(), state.typeNames(), page + 1, null);
         } else if (action.equals("previous") && page > 0) {
-            showTypes(chatId, locale, session, state.exercise(), state.catalogPosition(), state.typeNames(), page - 1);
+            showTypes(chatId, locale, session, state.exercise(), state.catalogPosition(), state.typeNames(), page - 1, null);
         } else if (action.equals("new_type")) {
             showField(chatId, locale, session, state, ExerciseEditField.NEW_TYPE);
         } else if (action.startsWith("type-")) {
@@ -239,16 +267,18 @@ public class ExerciseCatalogEditor {
         int count = removing ? exercises.removeType(id, name) : exercises.addType(id, name);
         Exercise current = exercises.findById(id).orElse(null);
         if (current == null) {
-            conversations.clear(chatId, ConversationStep.EXERCISE_EDIT);
-            notify(chatId, locale, "missing");
+            showMenu(chatId, locale, id, state.catalogPosition(), null);
             return;
+        }
+        if (count == 1) {
+            browser.refreshCard(chatId, locale, id, state.catalogPosition(), false);
         }
         boolean lastType = removing && current.getTypes().size() == 1
                 && current.getTypes().stream().anyMatch(type -> type.getName().equals(name));
-        notify(chatId, locale, count == 1 ? "saved" : lastType ? "last_type" : "changed");
+        String status = count == 1 ? "saved" : lastType ? "last_type" : "changed";
         List<String> names = types.findNames();
         int lastPage = Math.max(0, (names.size() - 1) / ExerciseEditorKeyboard.TYPE_PAGE_SIZE);
-        showTypes(chatId, locale, session, current, state.catalogPosition(), names, Math.min(state.typePage(), lastPage));
+        showTypes(chatId, locale, session, current, state.catalogPosition(), names, Math.min(state.typePage(), lastPage), status);
     }
 
     private void applyChoice(long chatId, Locale locale, ExerciseEditState state, String action) {
@@ -258,7 +288,11 @@ public class ExerciseCatalogEditor {
             int updated = field == ExerciseEditField.VIDEO ? exercises.editVideo(exercise, null, null)
                     : exercises.editField(exercise.getId(), field, field.readFrom(exercise), null);
             finish(chatId, locale, state, updated);
-        } else if ((field == ExerciseEditField.MODE || field == ExerciseEditField.ENABLED) && (action.equals("true") || action.equals("false"))) {
+        } else if (field == ExerciseEditField.MODE && (action.equals("true") || action.equals("false"))) {
+            boolean fixed = Boolean.parseBoolean(action);
+            int amount = Boolean.TRUE.equals(exercise.getStaticReps()) ? exercise.getStaticRepsValue() : exercise.getDynamicBaseReps();
+            finish(chatId, locale, state, exercises.editLoad(exercise, fixed, amount));
+        } else if (field == ExerciseEditField.ENABLED && (action.equals("true") || action.equals("false"))) {
             finish(chatId, locale, state, exercises.editField(exercise.getId(), field, field.readFrom(exercise), Boolean.valueOf(action)));
         } else if (field == ExerciseEditField.UNIT && (action.equals("REPS") || action.equals("SEC"))) {
             finish(chatId, locale, state, exercises.editField(exercise.getId(), field, field.readFrom(exercise), RepsUnit.valueOf(action)));
@@ -280,7 +314,7 @@ public class ExerciseCatalogEditor {
         String input = context.text();
         Object value = validate(field, input);
         if (value == null) {
-            notify(chatId, locale, "invalid." + field.key());
+            renderField(chatId, locale, state, "invalid." + field.key());
             return;
         }
         int id = exercise.getId();
@@ -289,6 +323,7 @@ public class ExerciseCatalogEditor {
             return;
         }
         int updated = switch (field) {
+            case BASE, FIXED -> exercises.editLoad(exercise, field == ExerciseEditField.FIXED, (Integer) value);
             case NEW_TYPE -> addNewType(id, (String) value);
             case VIDEO -> exercises.editVideo(exercise, (String) value, null);
             default -> exercises.editField(id, field, field.readFrom(exercise), value);
@@ -350,20 +385,45 @@ public class ExerciseCatalogEditor {
             return exercises.editField(exercise.getId(), ExerciseEditField.ALTERNATIVE, exercise.getAlternativeExerciseId(), candidateId);
         });
         if (updated == null) {
-            notify(chatId, locale, "invalid.alternative");
+            renderField(chatId, locale, state, "invalid.alternative");
         } else {
             finish(chatId, locale, state, updated);
         }
     }
 
     private void finish(long chatId, Locale locale, ExerciseEditState state, int updated) {
-        String result = updated == 1 ? "saved" : state.field() == ExerciseEditField.NAME ? "name_conflict" : "changed";
-        notify(chatId, locale, result);
-        showMenu(chatId, locale, state.exercise().getId(), state.catalogPosition());
+        int id = state.exercise().getId();
+        CatalogPosition position = state.catalogPosition();
+        ExerciseEditField field = state.field();
+        if (updated == 1) {
+            close(chatId);
+            browser.refreshCard(chatId, locale, id, position, field == ExerciseEditField.VIDEO);
+            return;
+        }
+        Exercise current = exercises.findById(id).orElse(null);
+        String status = field == ExerciseEditField.NAME ? "name_conflict" : "changed";
+        if (current == null || (field != ExerciseEditField.NEW_TYPE && !field.isAvailable(current))) {
+            showMenu(chatId, locale, id, position, status);
+            return;
+        }
+        ConversationSession session = currentSession(chatId);
+        if (session != null) {
+            ExerciseEditState refreshed = new ExerciseEditState(
+                    token(),
+                    current,
+                    position,
+                    field,
+                    state.typeNames(),
+                    state.typePage(),
+                    state.promptMessageId()
+            );
+            session.setExerciseEdit(refreshed);
+            renderField(chatId, locale, refreshed, status);
+        }
     }
 
-    private void notify(long chatId, Locale locale, String key) {
-        sender.sendText(chatId, messages.text(locale, "editor." + key));
+    private String withStatus(Locale locale, String title, String key) {
+        return key == null ? title : title + "\n\n" + ExerciseCatalogBrowser.escape(messages.text(locale, "editor." + key));
     }
 
     private int parseInteger(String text, int fallback) {

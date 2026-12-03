@@ -9,6 +9,7 @@ import com.pengrad.telegrambot.model.request.InlineKeyboardMarkup;
 import com.pengrad.telegrambot.model.request.Keyboard;
 import com.pengrad.telegrambot.utility.BotUtils;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -28,6 +29,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -84,6 +86,7 @@ import su.msk.nlx2.challengebot.repository.UserRepository;
 import su.msk.nlx2.challengebot.service.bot.FirstAdminInvite;
 import su.msk.nlx2.challengebot.service.bot.MessageSender;
 import su.msk.nlx2.challengebot.service.bot.PersonalExerciseSender;
+import su.msk.nlx2.challengebot.service.bot.catalog.CatalogScreen;
 import su.msk.nlx2.challengebot.service.bot.catalog.ExerciseCatalogBrowser;
 import su.msk.nlx2.challengebot.service.bot.catalog.ExerciseCatalogEditor;
 import su.msk.nlx2.challengebot.service.bot.conversation.ConversationService;
@@ -95,8 +98,10 @@ import su.msk.nlx2.challengebot.service.bot.keyboard.UserKeyboardFactory;
 import su.msk.nlx2.challengebot.service.bot.message.MessageHandlerContext;
 import su.msk.nlx2.challengebot.service.bot.message.MessageHandlerProvider;
 import su.msk.nlx2.challengebot.service.bot.message.admin.AdminAwaitConfirmationMessageHandler;
+import su.msk.nlx2.challengebot.service.bot.message.admin.AdminAwaitDailyGrowthMessageHandler;
 import su.msk.nlx2.challengebot.service.bot.message.admin.AdminAwaitDifficultyMessageHandler;
 import su.msk.nlx2.challengebot.service.bot.message.admin.AdminAwaitRestDayFrequencyMessageHandler;
+import su.msk.nlx2.challengebot.service.bot.message.admin.AdminAwaitRestRollbackMessageHandler;
 import su.msk.nlx2.challengebot.service.bot.message.admin.AdminAwaitTimezoneMessageHandler;
 import su.msk.nlx2.challengebot.service.bot.message.admin.AdminAwaitTypesPerDayMessageHandler;
 import su.msk.nlx2.challengebot.service.bot.message.admin.ChallengeSummaryBuilder;
@@ -168,6 +173,8 @@ class SqliteChallengeIntegrationTest {
     private ConversationService conversations;
     @Autowired
     private ExerciseCatalogEditor editor;
+    @Autowired
+    private CatalogScreen catalogScreen;
     @MockitoBean
     private ExerciseCatalogBrowser catalogBrowser;
     @MockitoBean
@@ -177,6 +184,12 @@ class SqliteChallengeIntegrationTest {
     static void databaseProperties(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", () -> "jdbc:sqlite:" + databaseDirectory.resolve("challenge-test.sqlite"));
         registry.add("challenge.bot.token", () -> "");
+    }
+
+    @AfterEach
+    void closeCatalogScreen() {
+        editor.close(FIRST_USER);
+        catalogScreen.close(FIRST_USER, null);
     }
 
     @BeforeEach
@@ -287,7 +300,7 @@ class SqliteChallengeIntegrationTest {
         }
         assertPublished(day, 11, 12, 13);
         assertThat(dayExercises.findByProgramDay_IdOrderById(day.getId())).singleElement().satisfies(link -> {
-            assertThat(link.getReps()).isEqualTo(10);
+            assertThat(link.getProgramDay().getLoadCoefficient()).isEqualByComparingTo("1");
             assertThat(link.getExercise().getTypes()).extracting(ExerciseType::getName).containsExactly(TYPE_NAME);
             assertThat(link.getExercise().getFileId()).isEqualTo("telegram-file");
         });
@@ -361,7 +374,6 @@ class SqliteChallengeIntegrationTest {
         DayExercise trainingExercise = new DayExercise();
         trainingExercise.setProgramDay(trainingDay);
         trainingExercise.setExercise(exercises.findByName(EXERCISE_NAME).orElseThrow());
-        trainingExercise.setReps(10);
         dayExercises.save(trainingExercise);
         assertThat(completions.markCompleted(dayId, userId)).isZero();
         jdbc.update("UPDATE program_day SET status = 'published' WHERE id = ?", dayId);
@@ -487,37 +499,51 @@ class SqliteChallengeIntegrationTest {
         assertThat(exercises.findByName("Fixture B").orElseThrow().getDifficulty()).isOne();
     }
 
-    // Изменение одного поля сохраняет другие поля, но устаревшее значение и занятое имя блокируются.
+    // Редактор сохраняет точную нагрузку, блокирует устаревшую правку и сохраняет идентификатор и связи при переименовании.
     @Test
     void editsOnlyTheExpectedFieldAndKeepsExerciseId() {
         plannedDay();
         Exercise original = exercises.findByName(EXERCISE_NAME).orElseThrow();
+        original.setStaticRepsValue(5);
+        exercises.save(original);
         Exercise another = new Exercise();
         another.setName("Other exercise");
         another.setBaseReps(3);
         exercises.save(another);
         int id = original.getId();
 
-        assertThat(exercises.editField(id, ExerciseEditField.BASE, 10, 12)).isOne();
-        assertThat(exercises.editField(id, ExerciseEditField.BASE, 10, 15)).isZero();
+        // Значение меньше прежней добавки нельзя записать простым вычитанием из базовой нагрузки.
+        assertThat(original.getDynamicBaseReps()).isEqualTo(15);
+        assertThat(exercises.editLoad(original, false, 3)).isOne();
+        assertThat(exercises.editLoad(original, false, 15)).isZero();
+        Exercise updatedLoad = exercises.findById(id).orElseThrow();
+        assertThat(updatedLoad.getDynamicBaseReps()).isEqualTo(3);
+        assertThat(updatedLoad.getStaticRepsValue()).isZero();
         assertThat(exercises.editField(id, ExerciseEditField.COMMENT, null, "Описание")).isOne();
         assertThat(exercises.editField(id, ExerciseEditField.UNIT, RepsUnit.REPS, RepsUnit.SEC)).isOne();
-        assertThat(exercises.editField(id, ExerciseEditField.MODE, false, true)).isOne();
+        assertThat(exercises.editLoad(updatedLoad, true, updatedLoad.getDynamicBaseReps())).isOne();
+        assertThat(exercises.editLoad(updatedLoad, false, 9)).isZero();
         assertThat(exercises.editField(id, ExerciseEditField.NAME, EXERCISE_NAME, another.getName())).isZero();
         assertThat(exercises.editField(id, ExerciseEditField.NAME, EXERCISE_NAME, "New name")).isOne();
 
         Exercise changed = exercises.findByName("New name").orElseThrow();
         assertThat(changed.getId()).isEqualTo(id);
-        assertThat(changed.getBaseReps()).isEqualTo(12);
+        assertThat(changed.getStaticRepsValue()).isEqualTo(3);
         assertThat(changed.getComment()).isEqualTo("Описание");
         assertThat(changed.getStaticReps()).isTrue();
         assertThat(changed.getRepsUnit()).isEqualTo(RepsUnit.SEC);
         assertThat(changed.getTypes()).extracting(ExerciseType::getName).containsExactly(TYPE_NAME);
+
+        assertThat(exercises.editLoad(changed, false, changed.getStaticRepsValue())).isOne();
+        Exercise dynamicAgain = exercises.findById(id).orElseThrow();
+        assertThat(dynamicAgain.getStaticReps()).isFalse();
+        assertThat(dynamicAgain.getDynamicBaseReps()).isEqualTo(3);
     }
 
     // Редактор показывает текущее описание, экранирует HTML и сокращает длинную старую запись.
     @Test
     void previewsExistingCommentSafely() {
+        stubSuccessfulCatalogScreen();
         plannedDay();
         Exercise exercise = exercises.findByName(EXERCISE_NAME).orElseThrow();
         String comment = "A < B & C " + "текст ".repeat(200) + "конец";
@@ -530,8 +556,9 @@ class SqliteChallengeIntegrationTest {
         ExerciseEditState menu = conversations.find(FIRST_USER).orElseThrow().getExerciseEdit();
         editor.handle(FIRST_USER, user, "xed:" + menu.token() + ":comment");
 
-        verify(telegram).sendText(
+        verify(telegram).editText(
                 eq(FIRST_USER),
+                eq(49),
                 argThat(text -> text.startsWith("Description\nCurrent value: A &lt; B &amp; C ") && text.endsWith("…") && !text.contains("конец")),
                 any(InlineKeyboardMarkup.class)
         );
@@ -541,6 +568,7 @@ class SqliteChallengeIntegrationTest {
     // Кнопки администратора задают только целую сложность 1–5 и сразу сохраняют выбранное значение.
     @Test
     void editsDifficultyThroughAdminButtons() {
+        stubSuccessfulCatalogScreen();
         plannedDay();
         Exercise exercise = exercises.findByName(EXERCISE_NAME).orElseThrow();
         TgUser user = addUser(FIRST_USER);
@@ -551,7 +579,7 @@ class SqliteChallengeIntegrationTest {
         editor.handle(FIRST_USER, user, "xed:" + menu.token() + ":difficulty");
 
         ArgumentCaptor<InlineKeyboardMarkup> keyboard = ArgumentCaptor.forClass(InlineKeyboardMarkup.class);
-        verify(telegram).sendText(eq(FIRST_USER), eq("Difficulty\nCurrent value: 3"), keyboard.capture());
+        verify(telegram).editText(eq(FIRST_USER), eq(49), eq("Difficulty\nCurrent value: 3"), keyboard.capture());
         ExerciseEditState field = conversations.find(FIRST_USER).orElseThrow().getExerciseEdit();
         assertThat(field.promptMessageId()).isNull();
         assertThat(keyboard.getValue().inlineKeyboard()[0]).extracting(InlineKeyboardButton::text)
@@ -566,6 +594,7 @@ class SqliteChallengeIntegrationTest {
     // Редактор отклоняет ссылку на себя, сохраняет подходящую замену, а повторный CSV-импорт сохраняет эту связь.
     @Test
     void editsAndClearsAnEasierAlternative() throws IOException {
+        stubSuccessfulCatalogScreen();
         String header = "name,type_name,base_reps,is_static_reps,static_reps,difficulty\n";
         Path csv = databaseDirectory.resolve("alternative-exercises.csv");
         Files.writeString(csv, header + "Step-up,Legs,5,false,0,3\nLow step-up,Legs,3,false,0,1\n");
@@ -590,8 +619,10 @@ class SqliteChallengeIntegrationTest {
         csvImporter.importExercises(csv);
         assertThat(exercises.findById(source.getId()).orElseThrow().getAlternativeExerciseId()).isEqualTo(candidate.getId());
 
-        ExerciseEditState updatedMenu = conversations.find(FIRST_USER).orElseThrow().getExerciseEdit();
-        editor.handle(FIRST_USER, user, "xed:" + updatedMenu.token() + ":alternative");
+        assertThat(conversations.find(FIRST_USER)).isEmpty();
+        editor.handle(FIRST_USER, user, "xed:open:" + source.getId());
+        ExerciseEditState reopenedMenu = conversations.find(FIRST_USER).orElseThrow().getExerciseEdit();
+        editor.handle(FIRST_USER, user, "xed:" + reopenedMenu.token() + ":alternative");
         ExerciseEditState field = conversations.find(FIRST_USER).orElseThrow().getExerciseEdit();
         editor.handle(FIRST_USER, user, "xed:" + field.token() + ":clear");
         assertThat(exercises.findById(source.getId()).orElseThrow().getAlternativeExerciseId()).isNull();
@@ -600,6 +631,7 @@ class SqliteChallengeIntegrationTest {
     // Устаревший ответ и потеря роли не сохраняют видео. Корректная загрузка убирает прежний путь.
     @Test
     void editsVideoOnlyForAnAdminReplyToTheActivePrompt() {
+        stubSuccessfulCatalogScreen();
         plannedDay();
         Exercise original = exercises.findByName(EXERCISE_NAME).orElseThrow();
         assertThat(exercises.editVideo(original, "videos/old.mp4", "old-id")).isOne();
@@ -616,7 +648,9 @@ class SqliteChallengeIntegrationTest {
         editor.handle(FIRST_USER, user, open);
         ExerciseEditState firstMenu = conversations.find(FIRST_USER).orElseThrow().getExerciseEdit();
         editor.handle(FIRST_USER, user, "xed:" + firstMenu.token() + ":video");
-        verify(telegram).sendText(eq(FIRST_USER), eq("Video\nCurrent value: Telegram video\nvideos/old.mp4"), any(InlineKeyboardMarkup.class));
+        verify(telegram).editText(
+                eq(FIRST_USER), eq(49), eq("Video\nCurrent value: Telegram video\nvideos/old.mp4"), any(InlineKeyboardMarkup.class)
+        );
         verify(telegram).sendTextWithResult(eq(FIRST_USER), argThat(text -> text.contains("./videos/example.mp4")), any(ForceReply.class));
         ExerciseEditState firstPrompt = conversations.find(FIRST_USER).orElseThrow().getExerciseEdit();
         editor.handle(FIRST_USER, user, "xed:" + firstPrompt.token() + ":cancel");
@@ -649,6 +683,13 @@ class SqliteChallengeIntegrationTest {
         assertThat(changed.getVideoPath()).isNull();
         assertThat(changed.getFileId()).isEqualTo("new-id");
         assertThat(exercises.updateFileId(original, "old-cache")).isZero();
+
+        // Отмена поля убирает запрос, а потеря роли и сохранение также закрывают редактор.
+        assertThat(conversations.find(FIRST_USER)).isEmpty();
+        verify(telegram, times(2)).deleteMessage(FIRST_USER, 49);
+        verify(telegram).deleteMessage(FIRST_USER, 50);
+        verify(telegram).deleteMessage(FIRST_USER, 51);
+        verify(telegram).deleteMessage(FIRST_USER, 52);
     }
 
     // Два независимых изменения типов сохраняют остальные связи и не позволяют удалить последний тип.
@@ -665,6 +706,38 @@ class SqliteChallengeIntegrationTest {
         assertThat(exercises.addType(id, another.getName())).isZero();
         assertThat(exercises.removeType(id, TYPE_NAME)).isOne();
         assertThat(exercises.findById(id).orElseThrow().getTypes()).extracting(ExerciseType::getName).containsExactly(another.getName());
+    }
+
+    // Программа сохраняет проценты и коэффициенты двух циклов, включая отдых и первый день после него.
+    @Test
+    void createsProgramWithStoredLoadCoefficients() {
+        saveSelectionExercise("Pull-ups", "1");
+        saveSelectionExercise("Push-ups", "2");
+        saveSelectionExercise("Core", null);
+        saveSelectionExercise("Legs", null);
+        ConversationSession session = new ConversationSession();
+        session.setChatTgId(GROUP_CHAT);
+        session.setChatTitle("Training group");
+        session.setDaysTotal(7);
+        session.setStartDate(LocalDate.now(ZoneOffset.UTC).plusDays(1));
+        session.setPostTime("09:00");
+        session.setTimezone("UTC");
+        session.setTypesPerDay(2);
+        session.setRestDayFrequency(2);
+        session.setDailyGrowthPercent(BigDecimal.TEN);
+        session.setRestRollbackPercent(BigDecimal.valueOf(35));
+
+        Program created = challengeAdmin.createProgram(session).orElseThrow();
+        Program saved = programs.findById(created.getId()).orElseThrow();
+        assertThat(saved.getDailyGrowthPercent()).isEqualByComparingTo("10");
+        assertThat(saved.getRestRollbackPercent()).isEqualByComparingTo("35");
+        // На третьем и шестом днях отдых вычитает 0,07. Следующая тренировка сохраняет этот коэффициент.
+        List<String> expectedCoefficients = List.of("1", "1.1", "1.03", "1.03", "1.133", "1.063", "1.063");
+        for (int i = 0; i < expectedCoefficients.size(); i++) {
+            LocalDate date = saved.getStartDate().plusDays(i);
+            ProgramDay day = days.findByProgram_IdAndDate(saved.getId(), date).orElseThrow();
+            assertThat(day.getLoadCoefficient()).as("day %s", i + 1).isEqualByComparingTo(expectedCoefficients.get(i));
+        }
     }
 
     // Новый челлендж сохраняет уровень и три слота при полном каталоге.
@@ -703,7 +776,6 @@ class SqliteChallengeIntegrationTest {
             DayExercise entry = new DayExercise();
             entry.setProgramDay(day);
             entry.setExercise(exercise);
-            entry.setReps(10);
             dayExercises.save(entry);
         }
         assertThat(dayExercises.findPriorExercises(saved.getId(), 1)).isEmpty();
@@ -712,9 +784,9 @@ class SqliteChallengeIntegrationTest {
         conversations.clear(FIRST_USER);
     }
 
-    // После выбора часового пояса диалог показывает уровни 1–5 и сохраняет подтверждённую программу.
+    // Мастер предлагает стандартные проценты, проверяет ввод и сохраняет подтверждённые настройки программы.
     @Test
-    void createsProgramThroughAdminDifficultyConversation() {
+    void createsProgramThroughAdminConversation() {
         saveSelectionExercise("Pull-ups", "1");
         saveSelectionExercise("Push-ups", "2");
         saveSelectionExercise("Core", null);
@@ -743,10 +815,29 @@ class SqliteChallengeIntegrationTest {
         assertThat(session.getStep()).isEqualTo(ConversationStep.CREATE_CHALLENGE_AWAIT_TYPES_PER_DAY);
         submitAdminMessage(session, "2");
         submitAdminMessage(session, "0");
+        assertThat(session.getStep()).isEqualTo(ConversationStep.CREATE_CHALLENGE_AWAIT_DAILY_GROWTH);
+        verify(telegram).sendText(eq(FIRST_USER), argThat(text -> text.startsWith("Increase per training day")), keyboard.capture());
+        rows = BotUtils.GSON.toJsonTree(keyboard.getValue()).getAsJsonObject().getAsJsonArray("keyboard");
+        assertThat(rows.get(0).getAsJsonArray().get(0).getAsJsonObject().get("text").getAsString()).isEqualTo("5");
+
+        // Ошибочный ввод не продвигает диалог и не позволяет подтвердить программу раньше времени.
+        for (String invalid : List.of("-1", "100.01", "5.123", "5e0", "Create challenge")) {
+            submitAdminMessage(session, invalid);
+            assertThat(session.getStep()).isEqualTo(ConversationStep.CREATE_CHALLENGE_AWAIT_DAILY_GROWTH);
+        }
+        submitAdminMessage(session, "7,25");
+        assertThat(session.getStep()).isEqualTo(ConversationStep.CREATE_CHALLENGE_AWAIT_REST_ROLLBACK);
+        verify(telegram).sendText(eq(FIRST_USER), argThat(text -> text.startsWith("Rollback after a rest day")), keyboard.capture());
+        rows = BotUtils.GSON.toJsonTree(keyboard.getValue()).getAsJsonObject().getAsJsonArray("keyboard");
+        assertThat(rows.get(0).getAsJsonArray().get(0).getAsJsonObject().get("text").getAsString()).isEqualTo("50");
+        submitAdminMessage(session, "101");
+        assertThat(session.getStep()).isEqualTo(ConversationStep.CREATE_CHALLENGE_AWAIT_REST_ROLLBACK);
+        submitAdminMessage(session, "62.50");
         assertThat(session.getStep()).isEqualTo(ConversationStep.CREATE_CHALLENGE_AWAIT_CONFIRMATION);
         verify(telegram).sendText(
                 eq(FIRST_USER),
-                argThat(text -> text.contains("Difficulty: 5") && text.contains("Exercises per day: 3")),
+                argThat(text -> text.contains("Difficulty: 5") && text.contains("Exercises per day: 3")
+                        && text.contains("Increase per training day (%): 7.25") && text.contains("Rollback after a rest day (%): 62.5")),
                 any(Keyboard.class)
         );
         submitAdminMessage(session, "Create challenge");
@@ -756,6 +847,8 @@ class SqliteChallengeIntegrationTest {
             assertThat(saved.getChat().getTgChatId()).isEqualTo(GROUP_CHAT);
             assertThat(saved.getDifficulty()).isEqualTo(5);
             assertThat(saved.getExercisesPerDay()).isEqualTo(3);
+            assertThat(saved.getDailyGrowthPercent()).isEqualByComparingTo("7.25");
+            assertThat(saved.getRestRollbackPercent()).isEqualByComparingTo("62.50");
         });
     }
 
@@ -844,6 +937,11 @@ class SqliteChallengeIntegrationTest {
         participants.save(participant);
     }
 
+    private void stubSuccessfulCatalogScreen() {
+        when(telegram.sendTextWithResult(eq(FIRST_USER), anyString(), any(InlineKeyboardMarkup.class))).thenReturn(new SentMessageInfo(49, null));
+        when(telegram.editText(eq(FIRST_USER), eq(49), anyString(), any(InlineKeyboardMarkup.class))).thenReturn(true);
+    }
+
     private void stubSuccessfulGroupMessages() {
         when(telegram.sendTextWithResult(eq(GROUP_CHAT), anyString())).thenReturn(new SentMessageInfo(11, null));
         when(telegram.sendVideo(eq(GROUP_CHAT), any(), anyString())).thenReturn(new SentMessageInfo(12, "telegram-file"));
@@ -864,10 +962,11 @@ class SqliteChallengeIntegrationTest {
             SqliteConfiguration.class, LocalizationConfig.class, BotMessages.class, DailyRunner.class, ExerciseSelector.class,
             RepsCalculator.class, ChallengeKeyboardFactory.class, UserReminderService.class, UserService.class, CsvImporter.class,
             ExerciseFeedbackService.class, ExerciseAlternativeService.class, PersonalExerciseSender.class, ExerciseFeedbackKeyboard.class,
-            ExerciseCatalogEditor.class, ExerciseEditorKeyboard.class, ConversationService.class, ChallengeAdminService.class,
+            ExerciseCatalogEditor.class, ExerciseEditorKeyboard.class, CatalogScreen.class, ConversationService.class, ChallengeAdminService.class,
             AdminKeyboardFactory.class, UserKeyboardFactory.class, ChallengeSummaryBuilder.class, MessageHandlerProvider.class,
             AdminAwaitTimezoneMessageHandler.class, AdminAwaitDifficultyMessageHandler.class, AdminAwaitTypesPerDayMessageHandler.class,
-            AdminAwaitRestDayFrequencyMessageHandler.class, AdminAwaitConfirmationMessageHandler.class
+            AdminAwaitRestDayFrequencyMessageHandler.class, AdminAwaitDailyGrowthMessageHandler.class,
+            AdminAwaitRestRollbackMessageHandler.class, AdminAwaitConfirmationMessageHandler.class
     })
     static class TestConfiguration {
     }

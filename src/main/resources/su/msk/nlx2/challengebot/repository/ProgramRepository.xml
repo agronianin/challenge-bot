@@ -12,6 +12,8 @@
         <result property="exercisesPerDay" column="exercises_per_day"/>
         <result property="typesPerDay" column="types_per_day"/>
         <result property="restDayFrequency" column="rest_day_frequency"/>
+        <result property="dailyGrowthPercent" column="daily_growth_percent"/>
+        <result property="restRollbackPercent" column="rest_rollback_percent"/>
         <association property="chat" column="chat_tg_id"
                      select="su.msk.nlx2.challengebot.repository.ChatRepository.findByTgChatId" fetchType="eager"/>
     </resultMap>
@@ -58,7 +60,7 @@
 
     <insert id="insert" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
         INSERT INTO program (days_total, start_date, post_time, timezone, status, difficulty, exercises_per_day,
-                             types_per_day, rest_day_frequency, chat_tg_id)
+                             types_per_day, rest_day_frequency, daily_growth_percent, rest_rollback_percent, chat_tg_id)
         VALUES (
             #{daysTotal},
             #{startDate,typeHandler=su.msk.nlx2.challengebot.repository.type.SqliteTemporalTypeHandler$Date},
@@ -69,6 +71,8 @@
             #{exercisesPerDay},
             #{typesPerDay},
             #{restDayFrequency},
+            #{dailyGrowthPercent},
+            #{restRollbackPercent},
             #{chat.tgChatId}
         )
     </insert>
@@ -84,6 +88,8 @@
             exercises_per_day = #{exercisesPerDay},
             types_per_day = #{typesPerDay},
             rest_day_frequency = #{restDayFrequency},
+            daily_growth_percent = #{dailyGrowthPercent},
+            rest_rollback_percent = #{restRollbackPercent},
             chat_tg_id = #{chat.tgChatId}
         WHERE id = #{id}
     </update>

@@ -4,24 +4,25 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import org.springframework.stereotype.Service;
 import su.msk.nlx2.challengebot.model.Exercise;
+import su.msk.nlx2.challengebot.model.ProgramDay;
 import su.msk.nlx2.challengebot.model.TgUser;
 
 @Service
 public class RepsCalculator {
-    public int calculateProgramReps(Exercise exercise) {
-        return Boolean.TRUE.equals(exercise.getStaticReps())
-                ? exercise.getStaticRepsValue()
-                : (int) Math.min(Integer.MAX_VALUE, (long) exercise.getBaseReps() + exercise.getStaticRepsValue());
-    }
-
-    public int calculatePersonalReps(Exercise exercise, TgUser user, BigDecimal multiplier) {
+    public int calculatePersonalReps(Exercise exercise, ProgramDay day, TgUser user, BigDecimal multiplier) {
         Integer maximum = anchorMaximum(exercise, user);
-        int standard = maximum != null && maximum > 0 ? Math.max(1, maximum / 2) : calculateProgramReps(exercise);
+        int standard = maximum != null && maximum > 0 ? Math.max(1, maximum / 2) : catalogStandard(exercise);
         if (standard == 0) {
             return 0;
         }
-        return BigDecimal.valueOf(standard).multiply(multiplier).setScale(0, RoundingMode.HALF_UP)
+        BigDecimal dayCoefficient = Boolean.TRUE.equals(exercise.getStaticReps()) ? BigDecimal.ONE : day.getLoadCoefficient();
+        BigDecimal load = BigDecimal.valueOf(standard).multiply(dayCoefficient).multiply(multiplier);
+        return load.setScale(0, RoundingMode.HALF_UP)
                 .max(BigDecimal.ONE).min(BigDecimal.valueOf(Integer.MAX_VALUE)).intValueExact();
+    }
+
+    private int catalogStandard(Exercise exercise) {
+        return Boolean.TRUE.equals(exercise.getStaticReps()) ? exercise.getStaticRepsValue() : exercise.getDynamicBaseReps();
     }
 
     Integer anchorMaximum(Exercise exercise, TgUser user) {

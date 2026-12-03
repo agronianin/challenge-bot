@@ -12,9 +12,9 @@ public enum ExerciseEditField {
     NAME("name", Exercise::getName),
     COMMENT("comment", Exercise::getComment),
     DIFFICULTY("difficulty", Exercise::getDifficulty),
-    BASE("base_reps", Exercise::getBaseReps),
-    FIXED("static_reps", Exercise::getStaticRepsValue),
-    MODE("is_static_reps", Exercise::getStaticReps),
+    BASE(null, Exercise::getDynamicBaseReps),
+    FIXED(null, Exercise::getStaticRepsValue),
+    MODE(null, null),
     UNIT("reps_unit", Exercise::getRepsUnit),
     ENABLED("enabled", Exercise::getEnabled),
     GROUP("selection_group", Exercise::getSelectionGroup),
@@ -32,6 +32,16 @@ public enum ExerciseEditField {
 
     public Object readFrom(Exercise exercise) {
         return read.apply(exercise);
+    }
+
+    public boolean isAvailable(Exercise exercise) {
+        return switch (this) {
+            case BASE -> !Boolean.TRUE.equals(exercise.getStaticReps());
+            case FIXED -> Boolean.TRUE.equals(exercise.getStaticReps());
+            case GROUP -> !Exercise.isBuiltInAlternativeGroup(exercise.normalizedSelectionGroup());
+            case NEW_TYPE -> false;
+            default -> true;
+        };
     }
 
     public boolean canClear() {

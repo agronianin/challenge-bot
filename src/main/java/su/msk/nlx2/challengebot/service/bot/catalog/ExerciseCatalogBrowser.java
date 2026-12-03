@@ -2,6 +2,7 @@ package su.msk.nlx2.challengebot.service.bot.catalog;
 
 import com.pengrad.telegrambot.model.request.InlineKeyboardMarkup;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -12,11 +13,10 @@ import org.springframework.stereotype.Service;
 import su.msk.nlx2.challengebot.model.Exercise;
 import su.msk.nlx2.challengebot.model.ExerciseType;
 import su.msk.nlx2.challengebot.model.TgUser;
-import su.msk.nlx2.challengebot.model.bot.SentMessageInfo;
+import su.msk.nlx2.challengebot.model.message.ExerciseEditState.CatalogPosition;
 import su.msk.nlx2.challengebot.model.type.RepsUnit;
 import su.msk.nlx2.challengebot.repository.ExerciseRepository;
 import su.msk.nlx2.challengebot.service.BotMessages;
-import su.msk.nlx2.challengebot.service.bot.MessageSender;
 import su.msk.nlx2.challengebot.service.bot.keyboard.ExerciseCatalogKeyboardFactory;
 
 @Service
@@ -27,7 +27,7 @@ public class ExerciseCatalogBrowser {
     private static final int MESSAGE_SIZE = 3900;
     private final ExerciseRepository exerciseRepository;
     private final BotMessages botMessages;
-    private final MessageSender messageSender;
+    private final CatalogScreen screen;
     private final ExerciseCatalogKeyboardFactory keyboardFactory;
 
     public void showTypes(long chatId, TgUser user, int requestedPage) {
@@ -40,7 +40,8 @@ public class ExerciseCatalogBrowser {
         List<String> namesOnPage = onPage(names, page);
         List<String> ids = namesOnPage.stream().map(ExerciseCatalogBrowser::typeId).toList();
         String text = botMessages.text(locale, "catalog.choose_type", page + 1, lastPage + 1);
-        messageSender.sendText(chatId, text, keyboardFactory.types(locale, namesOnPage, ids, page, lastPage));
+        screen.clearVideo(chatId);
+        screen.show(chatId, text, keyboardFactory.types(locale, namesOnPage, ids, page, lastPage));
     }
 
     public void showList(long chatId, TgUser user, String type, int requestedPage) {
@@ -66,7 +67,8 @@ public class ExerciseCatalogBrowser {
         if (filtered.isEmpty()) {
             text += "\n" + botMessages.text(locale, "catalog.empty");
         }
-        messageSender.sendText(chatId, text, keyboardFactory.exercises(locale, onPage(filtered, page), type, page, lastPage));
+        screen.clearVideo(chatId);
+        screen.show(chatId, text, keyboardFactory.exercises(locale, onPage(filtered, page), type, page, lastPage));
     }
 
     public void showCard(long chatId, TgUser user, int exerciseId) {
@@ -74,47 +76,58 @@ public class ExerciseCatalogBrowser {
     }
 
     public void showCard(long chatId, TgUser user, int exerciseId, String type, int page) {
-        Exercise exercise = exerciseRepository.findById(exerciseId).filter(value -> isVisible(value, user)).orElse(null);
-        Locale locale = user.getLocale();
+        showCard(chatId, user.getLocale(), user.isAdmin(), exerciseId, new CatalogPosition(type, page), true);
+    }
+
+    void refreshCard(long chatId, Locale locale, int exerciseId, CatalogPosition position, boolean videoChanged) {
+        if (videoChanged) {
+            screen.clearVideo(chatId);
+        }
+        showCard(chatId, locale, true, exerciseId, position, videoChanged);
+    }
+
+    private void showCard(long chatId, Locale locale, boolean admin, int exerciseId, CatalogPosition position, boolean showVideo) {
+        Exercise exercise = exerciseRepository.findById(exerciseId).filter(value -> isVisible(value, admin)).orElse(null);
         if (exercise == null) {
-            messageSender.sendText(
+            screen.clearVideo(chatId);
+            screen.show(
                     chatId,
                     botMessages.text(locale, "catalog.not_found"),
-                    keyboardFactory.card(locale, false, exerciseId, type, page)
+                    keyboardFactory.card(locale, false, exerciseId, position.type(), position.page())
             );
             return;
         }
         boolean hasVideo = hasText(exercise.getFileId()) || hasText(exercise.getVideoPath());
         String unavailable = botMessages.text(locale, "catalog.video_unavailable");
-        if (hasVideo) {
-            SentMessageInfo sent = messageSender.sendVideo(chatId, exercise, "", unavailable);
-            exerciseRepository.cacheVideoFileId(exercise, sent.fileId());
+        if (!hasVideo) {
+            screen.clearVideo(chatId);
+        } else if (showVideo) {
+            exerciseRepository.cacheVideoFileId(exercise, screen.showVideo(chatId, exercise, unavailable));
         }
-        String text = cardText(exercise, locale, user.isAdmin());
+        String text = cardText(exercise, locale, admin);
         if (!hasVideo) {
             text += "\n" + unavailable;
         }
-        sendCardText(chatId, text, keyboardFactory.card(locale, user.isAdmin(), exerciseId, type, page));
+        sendCardText(chatId, text, keyboardFactory.card(locale, admin, exerciseId, position.type(), position.page()));
     }
 
     private String cardText(Exercise exercise, Locale locale, boolean admin) {
         String unit = botMessages.text(locale, exercise.getRepsUnit() == RepsUnit.SEC ? "catalog.seconds" : "catalog.repetitions");
         boolean fixed = Boolean.TRUE.equals(exercise.getStaticReps());
         String mode = botMessages.text(locale, fixed ? "editor.fixed" : "editor.calculated");
-        String amountLabel = botMessages.text(locale, fixed ? "catalog.fixed_value" : "catalog.constant_addition");
+        String amountLabel = botMessages.text(locale, fixed ? "catalog.fixed_value" : "catalog.base_value");
         String text = botMessages.text(
                 locale,
-                "catalog.card",
+                "catalog.exercise_card",
                 exercise.getName(),
                 valueOrDash(String.join(", ", typeNames(List.of(exercise)))),
-                exercise.getBaseReps(),
                 mode,
-                exercise.getStaticRepsValue(),
+                amountLabel,
+                fixed ? exercise.getStaticRepsValue() : exercise.getDynamicBaseReps(),
                 unit,
                 yesNo(locale, exercise.getEnabled()),
                 valueOrDash(exercise.getSelectionGroup()),
                 valueOrDash(exercise.getComment()),
-                amountLabel,
                 exercise.getDifficulty()
         );
         if (admin) {
@@ -131,27 +144,29 @@ public class ExerciseCatalogBrowser {
     }
 
     private void sendCardText(long chatId, String text, InlineKeyboardMarkup keyboard) {
+        List<String> parts = new ArrayList<>();
         int start = 0;
         while (text.length() - start > MESSAGE_SIZE) {
             int end = start + MESSAGE_SIZE;
             if (Character.isHighSurrogate(text.charAt(end - 1))) {
                 end--;
             }
-            messageSender.sendText(chatId, escape(text.substring(start, end)));
+            parts.add(escape(text.substring(start, end)));
             start = end;
         }
-        messageSender.sendText(chatId, escape(text.substring(start)), keyboard);
+        parts.add(escape(text.substring(start)));
+        screen.show(chatId, parts.getFirst(), keyboard, parts.subList(1, parts.size()));
     }
 
     private List<Exercise> visibleExercises(TgUser user) {
         return exerciseRepository.findAll().stream()
-                .filter(exercise -> isVisible(exercise, user))
+                .filter(exercise -> isVisible(exercise, user.isAdmin()))
                 .sorted(Comparator.comparing(Exercise::getName, String.CASE_INSENSITIVE_ORDER).thenComparing(Exercise::getId))
                 .toList();
     }
 
-    private boolean isVisible(Exercise exercise, TgUser user) {
-        return user.isAdmin() || Boolean.TRUE.equals(exercise.getEnabled());
+    private boolean isVisible(Exercise exercise, boolean admin) {
+        return admin || Boolean.TRUE.equals(exercise.getEnabled());
     }
 
     private List<String> typeNames(List<Exercise> exercises) {

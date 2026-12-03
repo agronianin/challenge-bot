@@ -19,7 +19,6 @@ public class AdminAwaitRestDayFrequencyMessageHandler extends MessageHandler {
     private final BotMessages botMessages;
     private final ConversationService conversationService;
     private final AdminKeyboardFactory adminKeyboardFactory;
-    private final ChallengeSummaryBuilder challengeSummaryBuilder;
 
     @Override
     public ConversationStep getStep() {
@@ -39,11 +38,11 @@ public class AdminAwaitRestDayFrequencyMessageHandler extends MessageHandler {
         }
         ConversationSession session = conversationService.find(context.tgUserId()).orElseThrow();
         session.setRestDayFrequency(value);
-        session.setStep(ConversationStep.CREATE_CHALLENGE_AWAIT_CONFIRMATION);
+        session.setStep(ConversationStep.CREATE_CHALLENGE_AWAIT_DAILY_GROWTH);
         messageSender.sendText(
                 context.privateChatId(),
-                challengeSummaryBuilder.build(session, context.locale()),
-                adminKeyboardFactory.challengeConfirmationKeyboard(context.locale())
+                botMessages.text(context.locale(), "challenge.create.ask_daily_growth"),
+                adminKeyboardFactory.percentKeyboard(context.locale(), session.getDailyGrowthPercent())
         );
     }
 }

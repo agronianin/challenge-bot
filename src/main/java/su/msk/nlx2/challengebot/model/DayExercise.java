@@ -13,6 +13,4 @@ public class DayExercise {
     private ProgramDay programDay;
 
     private Exercise exercise;
-
-    private Integer reps;
 }

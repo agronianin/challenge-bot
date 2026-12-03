@@ -13,6 +13,7 @@ import su.msk.nlx2.challengebot.model.Exercise;
 import su.msk.nlx2.challengebot.model.ExercisePreference;
 import su.msk.nlx2.challengebot.model.TgUser;
 import su.msk.nlx2.challengebot.model.bot.PersonalExercise;
+import su.msk.nlx2.challengebot.repository.DayExerciseRepository;
 import su.msk.nlx2.challengebot.repository.ExercisePreferenceRepository;
 import su.msk.nlx2.challengebot.repository.ExerciseRepository;
 
@@ -21,18 +22,19 @@ import su.msk.nlx2.challengebot.repository.ExerciseRepository;
 public class ExerciseFeedbackService {
     private final ExercisePreferenceRepository preferences;
     private final ExerciseRepository exercises;
+    private final DayExerciseRepository assignments;
     private final ExerciseAlternativeService alternatives;
     private final RepsCalculator repsCalculator;
 
     @Transactional
     public PersonalExercise issue(DayExercise assignment, TgUser user) {
         Exercise original = assignment.getExercise();
-        Exercise exercise = resolve(original, user, new HashSet<>()).orElse(null);
+        Exercise exercise = resolve(original, assignment.getId(), user, new HashSet<>()).orElse(null);
         boolean substituted = exercise == null || !exercise.getId().equals(original.getId());
         if (substituted) {
             preferences.retirePreviousAssignment(user.getId(), original.getId(), assignment.getId());
         }
-        return exercise == null ? null : issue(assignment.getId(), exercise, user, substituted);
+        return exercise == null ? null : issue(assignment, exercise, user, substituted);
     }
 
     public boolean isPending(int assignmentId, int exerciseId, TgUser user) {
@@ -53,9 +55,9 @@ public class ExerciseFeedbackService {
         return preferences.chooseReplacement(user.getId(), exerciseId, assignmentId, null) > 0;
     }
 
-    public Optional<Exercise> alternative(int exerciseId, TgUser user) {
-        return exercises.findById(exerciseId).flatMap(exercise -> resolveAlternative(
-                exercise, preference(exercise, user), user, new HashSet<>(Set.of(exerciseId))));
+    public Optional<Exercise> alternative(int assignmentId, int exerciseId, TgUser user) {
+        return exercises.findById(exerciseId).flatMap(alternatives::findAlternative)
+                .flatMap(exercise -> resolve(exercise, assignmentId, user, new HashSet<>(Set.of(exerciseId))));
     }
 
     @Transactional
@@ -64,42 +66,44 @@ public class ExerciseFeedbackService {
         if (current == null || !Objects.equals(current.assignmentId(), assignmentId) || !current.alternativeOpen()) {
             return null;
         }
-        Exercise replacement = alternative(exerciseId, user).filter(exercise -> exercise.getId().equals(alternativeId)).orElse(null);
+        Exercise replacement = alternative(assignmentId, exerciseId, user).filter(exercise -> exercise.getId().equals(alternativeId)).orElse(null);
         if (replacement == null) {
             return null;
         }
-        PersonalExercise issued = issue(assignmentId, replacement, user, true);
+        DayExercise assignment = assignments.findById(assignmentId).orElse(null);
+        if (assignment == null) {
+            return null;
+        }
+        PersonalExercise issued = issue(assignment, replacement, user, true);
         if (issued != null) {
             preferences.chooseReplacement(user.getId(), exerciseId, assignmentId, alternativeId);
         }
         return issued;
     }
 
-    private PersonalExercise issue(int assignmentId, Exercise exercise, TgUser user, boolean replacement) {
-        if (preferences.issue(user.getId(), exercise.getId(), assignmentId) == 0) {
+    private PersonalExercise issue(DayExercise assignment, Exercise exercise, TgUser user, boolean replacement) {
+        if (preferences.issue(user.getId(), exercise.getId(), assignment.getId()) == 0) {
             return null;
         }
         BigDecimal multiplier = preference(exercise, user).multiplier();
-        return new PersonalExercise(exercise, repsCalculator.calculatePersonalReps(exercise, user, multiplier), replacement);
+        int reps = repsCalculator.calculatePersonalReps(exercise, assignment.getProgramDay(), user, multiplier);
+        return new PersonalExercise(exercise, reps, replacement);
     }
 
-    private Optional<Exercise> resolve(Exercise exercise, TgUser user, Set<Integer> seen) {
+    private Optional<Exercise> resolve(Exercise exercise, int assignmentId, TgUser user, Set<Integer> seen) {
         if (!seen.add(exercise.getId())) {
             return Optional.empty();
         }
         ExercisePreference personal = preference(exercise, user);
-        if (personal.needsAlternative() || Integer.valueOf(0).equals(repsCalculator.anchorMaximum(exercise, user))) {
-            return resolveAlternative(exercise, personal, user, seen);
+        if (Objects.equals(personal.assignmentId(), assignmentId) && personal.needsAlternative()) {
+            return Optional.ofNullable(personal.replacementId()).flatMap(exercises::findById)
+                    .filter(replacement -> alternatives.isValidAlternative(exercise, replacement))
+                    .flatMap(replacement -> resolve(replacement, assignmentId, user, seen));
+        }
+        if (Integer.valueOf(0).equals(repsCalculator.anchorMaximum(exercise, user))) {
+            return alternatives.findAlternative(exercise).flatMap(replacement -> resolve(replacement, assignmentId, user, seen));
         }
         return Optional.of(exercise);
-    }
-
-    private Optional<Exercise> resolveAlternative(Exercise source, ExercisePreference personal, TgUser user, Set<Integer> seen) {
-        // Повторно проверяем выбор после правок каталога, иначе ищем действующий вариант.
-        Optional<Exercise> saved = Optional.ofNullable(personal.replacementId()).flatMap(exercises::findById)
-                .filter(exercise -> alternatives.isValidAlternative(source, exercise));
-        return saved.flatMap(exercise -> resolve(exercise, user, seen))
-                .or(() -> alternatives.findAlternative(source).flatMap(exercise -> resolve(exercise, user, seen)));
     }
 
     private ExercisePreference preference(Exercise exercise, TgUser user) {

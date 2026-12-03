@@ -3,6 +3,7 @@ package su.msk.nlx2.challengebot.service.bot.update;
 import com.pengrad.telegrambot.TelegramBot;
 import com.pengrad.telegrambot.model.CallbackQuery;
 import com.pengrad.telegrambot.model.Chat;
+import com.pengrad.telegrambot.model.message.MaybeInaccessibleMessage;
 import com.pengrad.telegrambot.request.AnswerCallbackQuery;
 import java.util.Locale;
 import lombok.RequiredArgsConstructor;
@@ -19,6 +20,7 @@ import su.msk.nlx2.challengebot.service.DailyRunner;
 import su.msk.nlx2.challengebot.service.UserReminderService;
 import su.msk.nlx2.challengebot.service.UserService;
 import su.msk.nlx2.challengebot.service.bot.MessageSender;
+import su.msk.nlx2.challengebot.service.bot.catalog.CatalogScreen;
 import su.msk.nlx2.challengebot.service.bot.catalog.ExerciseCatalogEditor;
 import su.msk.nlx2.challengebot.service.bot.callback.admin.AdminMenuActionContext;
 import su.msk.nlx2.challengebot.service.bot.callback.admin.AdminMenuActionHandlerProvider;
@@ -43,6 +45,7 @@ public class CallbackQueryUpdateHandler {
     private final UserReminderService userReminderService;
     private final ChallengeAdminService challengeAdminService;
     private final ExerciseCatalogEditor exerciseCatalogEditor;
+    private final CatalogScreen catalogScreen;
     private final ChallengeParticipationService challengeParticipationService;
     private final DailyRunner dailyRunner;
     private final MessageSender messageSender;
@@ -71,24 +74,38 @@ public class CallbackQueryUpdateHandler {
         if (data.startsWith("xed:")) {
             bot.execute(new AnswerCallbackQuery(callbackQuery.id()));
             if (user.isAdmin() && privateChatId != null && privateChatId.equals(user.getTgId())) {
-                exerciseCatalogEditor.handle(privateChatId, user, data);
+                Integer messageId = callbackQuery.maybeInaccessibleMessage().messageId();
+                boolean current = data.startsWith("xed:open:")
+                        ? catalogScreen.open(privateChatId, messageId)
+                        : catalogScreen.isEditorMessage(privateChatId, messageId);
+                if (current) {
+                    exerciseCatalogEditor.handle(privateChatId, user, data);
+                }
             }
             return;
         }
         if (data.startsWith(ExerciseCatalogKeyboardFactory.PREFIX)) {
             bot.execute(new AnswerCallbackQuery(callbackQuery.id()));
             if (privateChatId != null && privateChatId.equals(user.getTgId())) {
-                exerciseCatalogActionHandler.handle(privateChatId, user, data);
+                Integer messageId = callbackQuery.maybeInaccessibleMessage().messageId();
+                boolean currentScreen = catalogScreen.open(privateChatId, messageId) || catalogScreen.isEditorMessage(privateChatId, messageId);
+                if (currentScreen || ExerciseCatalogKeyboardFactory.OPEN.equals(data)) {
+                    exerciseCatalogActionHandler.handle(privateChatId, user, data);
+                }
             }
             return;
         }
-        if (privateChatId != null && userMenuActionHandlerProvider.handles(data)) {
-            userMenuActionHandlerProvider.handle(data, new UserMenuActionContext(privateChatId, user));
+        boolean ownPrivateChat = privateChatId != null && privateChatId.equals(user.getTgId());
+        boolean adminPrivateChat = ownPrivateChat && user.isAdmin();
+        if (ownPrivateChat && userMenuActionHandlerProvider.handles(data)) {
+            Integer messageId = callbackQuery.maybeInaccessibleMessage().messageId();
+            userMenuActionHandlerProvider.handle(data, new UserMenuActionContext(privateChatId, messageId, user));
             bot.execute(new AnswerCallbackQuery(callbackQuery.id()));
             return;
         }
-        if (privateChatId != null && user.isAdmin() && adminMenuActionHandlerProvider.handles(data)) {
-            adminMenuActionHandlerProvider.handle(data, new AdminMenuActionContext(privateChatId, user));
+        if (adminPrivateChat && adminMenuActionHandlerProvider.handles(data)) {
+            Integer messageId = callbackQuery.maybeInaccessibleMessage().messageId();
+            adminMenuActionHandlerProvider.handle(data, new AdminMenuActionContext(privateChatId, messageId, user));
             bot.execute(new AnswerCallbackQuery(callbackQuery.id()));
             return;
         }
@@ -115,23 +132,23 @@ public class CallbackQueryUpdateHandler {
             handleJoinChallengeCallback(callbackQuery, user);
             return;
         }
-        if (user.isAdmin() && data.startsWith(AdminKeyboardFactory.CHALLENGE_PAUSE_CALLBACK_PREFIX)) {
+        if (adminPrivateChat && data.startsWith(AdminKeyboardFactory.CHALLENGE_PAUSE_CALLBACK_PREFIX)) {
             handlePauseChallengeCallback(callbackQuery, user);
             return;
         }
-        if (user.isAdmin() && data.startsWith(AdminKeyboardFactory.CHALLENGE_DELETE_CALLBACK_PREFIX)) {
+        if (adminPrivateChat && data.startsWith(AdminKeyboardFactory.CHALLENGE_DELETE_CALLBACK_PREFIX)) {
             handleDeleteChallengeRequestCallback(callbackQuery, user);
             return;
         }
-        if (user.isAdmin() && data.startsWith(AdminKeyboardFactory.CHALLENGE_DELETE_CONFIRM_CALLBACK_PREFIX)) {
+        if (adminPrivateChat && data.startsWith(AdminKeyboardFactory.CHALLENGE_DELETE_CONFIRM_CALLBACK_PREFIX)) {
             handleDeleteChallengeConfirmCallback(callbackQuery, user);
             return;
         }
-        if (user.isAdmin() && data.startsWith(AdminKeyboardFactory.CHALLENGE_DELETE_CANCEL_CALLBACK_PREFIX)) {
+        if (adminPrivateChat && data.startsWith(AdminKeyboardFactory.CHALLENGE_DELETE_CANCEL_CALLBACK_PREFIX)) {
             handleDeleteChallengeCancelCallback(callbackQuery, user);
             return;
         }
-        if (user.isAdmin() && data.startsWith(AdminKeyboardFactory.CHALLENGE_REPUBLISH_LAST_DAY_CALLBACK_PREFIX)) {
+        if (adminPrivateChat && data.startsWith(AdminKeyboardFactory.CHALLENGE_REPUBLISH_LAST_DAY_CALLBACK_PREFIX)) {
             handleRepublishLastDayCallback(callbackQuery, user);
         }
     }
@@ -200,7 +217,7 @@ public class CallbackQueryUpdateHandler {
     }
 
     private void handlePauseChallengeCallback(CallbackQuery callbackQuery, TgUser user) {
-        Long chatId = callbackQuery.message().chat().id();
+        Long chatId = callbackQuery.maybeInaccessibleMessage().chat().id();
         Integer challengeId = parseId(callbackQuery.data(), AdminKeyboardFactory.CHALLENGE_PAUSE_CALLBACK_PREFIX);
         if (chatId == null || challengeId == null) {
             bot.execute(new AnswerCallbackQuery(callbackQuery.id()).text(botMessages.text(user.getLocale(), "admin.challenge.pause.not_found")));
@@ -213,23 +230,23 @@ public class CallbackQueryUpdateHandler {
             case NOT_FOUND -> botMessages.text(user.getLocale(), "admin.challenge.pause.not_found", challengeId);
         };
         bot.execute(new AnswerCallbackQuery(callbackQuery.id()).text(text));
-        privateChatUpdateHandler.showManageChallenges(chatId, user.getLocale());
+        privateChatUpdateHandler.showManageChallenges(chatId, callbackQuery.maybeInaccessibleMessage().messageId(), user.getLocale());
     }
 
     private void handleDeleteChallengeRequestCallback(CallbackQuery callbackQuery, TgUser user) {
-        Long chatId = callbackQuery.message().chat().id();
+        Long chatId = callbackQuery.maybeInaccessibleMessage().chat().id();
         Integer challengeId = parseId(callbackQuery.data(), AdminKeyboardFactory.CHALLENGE_DELETE_CALLBACK_PREFIX);
         if (chatId == null || challengeId == null) {
             bot.execute(new AnswerCallbackQuery(callbackQuery.id()).text(botMessages.text(user.getLocale(), "admin.challenge.delete.not_found")));
             return;
         }
         bot.execute(new AnswerCallbackQuery(callbackQuery.id()).text(botMessages.text(user.getLocale(), "admin.challenge.delete.confirm_callback")));
-        privateChatUpdateHandler.showMainMenu(chatId, user);
-        privateChatUpdateHandler.showDeleteChallengeConfirmation(chatId, user.getLocale(), challengeId);
+        Integer messageId = callbackQuery.maybeInaccessibleMessage().messageId();
+        privateChatUpdateHandler.showDeleteChallengeConfirmation(chatId, messageId, user.getLocale(), challengeId);
     }
 
     private void handleDeleteChallengeConfirmCallback(CallbackQuery callbackQuery, TgUser user) {
-        Long chatId = callbackQuery.message().chat().id();
+        Long chatId = callbackQuery.maybeInaccessibleMessage().chat().id();
         Integer challengeId = parseId(callbackQuery.data(), AdminKeyboardFactory.CHALLENGE_DELETE_CONFIRM_CALLBACK_PREFIX);
         if (chatId == null || challengeId == null) {
             bot.execute(new AnswerCallbackQuery(callbackQuery.id()).text(botMessages.text(user.getLocale(), "admin.challenge.delete.not_found")));
@@ -240,19 +257,19 @@ public class CallbackQueryUpdateHandler {
                 ? botMessages.text(user.getLocale(), "admin.challenge.delete.success", challengeId)
                 : botMessages.text(user.getLocale(), "admin.challenge.delete.not_found", challengeId);
         bot.execute(new AnswerCallbackQuery(callbackQuery.id()).text(text));
-        privateChatUpdateHandler.showManageChallenges(chatId, user.getLocale());
+        privateChatUpdateHandler.showManageChallenges(chatId, callbackQuery.maybeInaccessibleMessage().messageId(), user.getLocale());
     }
 
     private void handleDeleteChallengeCancelCallback(CallbackQuery callbackQuery, TgUser user) {
-        Long chatId = callbackQuery.message().chat().id();
+        Long chatId = callbackQuery.maybeInaccessibleMessage().chat().id();
         bot.execute(new AnswerCallbackQuery(callbackQuery.id()).text(botMessages.text(user.getLocale(), "common.action_cancelled")));
         if (chatId != null) {
-            privateChatUpdateHandler.showManageChallenges(chatId, user.getLocale());
+            privateChatUpdateHandler.showManageChallenges(chatId, callbackQuery.maybeInaccessibleMessage().messageId(), user.getLocale());
         }
     }
 
     private void handleRepublishLastDayCallback(CallbackQuery callbackQuery, TgUser user) {
-        Long chatId = callbackQuery.message().chat().id();
+        Long chatId = callbackQuery.maybeInaccessibleMessage().chat().id();
         Integer challengeId = parseId(callbackQuery.data(), AdminKeyboardFactory.CHALLENGE_REPUBLISH_LAST_DAY_CALLBACK_PREFIX);
         if (chatId == null || challengeId == null) {
             bot.execute(new AnswerCallbackQuery(callbackQuery.id()).text(botMessages.text(user.getLocale(), "admin.challenge.republish.not_found")));
@@ -265,7 +282,7 @@ public class CallbackQueryUpdateHandler {
             case NOT_FOUND -> botMessages.text(user.getLocale(), "admin.challenge.republish.not_found", challengeId);
         };
         bot.execute(new AnswerCallbackQuery(callbackQuery.id()).text(text));
-        privateChatUpdateHandler.showManageChallenges(chatId, user.getLocale());
+        privateChatUpdateHandler.showManageChallenges(chatId, callbackQuery.maybeInaccessibleMessage().messageId(), user.getLocale());
     }
 
     private Integer parseReminderId(String callbackData) {
@@ -299,9 +316,10 @@ public class CallbackQueryUpdateHandler {
     }
 
     private Long extractPrivateChatId(CallbackQuery callbackQuery) {
-        if (callbackQuery.message() == null || callbackQuery.message().chat() == null) {
+        MaybeInaccessibleMessage message = callbackQuery.maybeInaccessibleMessage();
+        if (message == null || message.chat() == null) {
             return null;
         }
-        return callbackQuery.message().chat().type() == Chat.Type.Private ? callbackQuery.message().chat().id() : null;
+        return message.chat().type() == Chat.Type.Private ? message.chat().id() : null;
     }
 }

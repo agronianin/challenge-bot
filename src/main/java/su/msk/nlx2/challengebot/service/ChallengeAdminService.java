@@ -1,8 +1,11 @@
 package su.msk.nlx2.challengebot.service;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import su.msk.nlx2.challengebot.model.bot.AdminChallengeView;
@@ -27,6 +30,8 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class ChallengeAdminService {
     private static final List<ProgramStatus> MANAGEABLE_STATUSES = List.of(ProgramStatus.ACTIVE, ProgramStatus.SCHEDULED, ProgramStatus.PAUSED);
+    // При таком коэффициенте даже минимальная положительная нагрузка превышает диапазон целых повторений.
+    private static final BigDecimal MAX_LOAD_COEFFICIENT = BigDecimal.valueOf(10_000_000_000_000_000L);
 
     private final ChatRepository chatRepository;
     private final ProgramRepository programRepository;
@@ -77,9 +82,18 @@ public class ChallengeAdminService {
         program.setTimezone(session.getTimezone());
         program.setDifficulty(session.getDifficulty());
         program.setTypesPerDay(session.getTypesPerDay());
+        program.setDailyGrowthPercent(session.getDailyGrowthPercent());
+        program.setRestRollbackPercent(session.getRestRollbackPercent());
         program.setStatus(session.getStartDate().isAfter(LocalDate.now()) ? ProgramStatus.SCHEDULED : ProgramStatus.ACTIVE);
         Program savedProgram = programRepository.save(program);
 
+        BigDecimal dailyGrowth = savedProgram.getDailyGrowthPercent().movePointLeft(2);
+        BigDecimal workoutMultiplier = BigDecimal.ONE.add(dailyGrowth);
+        int workoutsBeforeRest = Objects.requireNonNullElse(savedProgram.getRestDayFrequency(), 0);
+        BigDecimal restRollback = dailyGrowth.multiply(BigDecimal.valueOf(workoutsBeforeRest))
+                .multiply(savedProgram.getRestRollbackPercent().movePointLeft(2));
+        BigDecimal loadCoefficient = BigDecimal.ONE;
+        boolean previousDayWasRest = false;
         List<ProgramDay> days = new ArrayList<>();
         for (int i = 0; i < session.getDaysTotal(); i++) {
             ProgramDay day = new ProgramDay();
@@ -87,6 +101,15 @@ public class ChallengeAdminService {
             day.setDayIndex(i + 1);
             day.setDate(session.getStartDate().plusDays(i));
             day.setStatus("planned");
+            boolean restDay = day.isRestDay();
+            if (restDay) {
+                loadCoefficient = loadCoefficient.subtract(restRollback).max(BigDecimal.ONE);
+            } else if (i > 0 && !previousDayWasRest) {
+                loadCoefficient = loadCoefficient.multiply(workoutMultiplier).min(MAX_LOAD_COEFFICIENT);
+            }
+            loadCoefficient = loadCoefficient.setScale(12, RoundingMode.HALF_UP).stripTrailingZeros();
+            day.setLoadCoefficient(loadCoefficient);
+            previousDayWasRest = restDay;
             days.add(day);
         }
         programDayRepository.saveAll(days);

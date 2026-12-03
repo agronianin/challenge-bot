@@ -77,7 +77,7 @@ public class ExerciseFeedbackActionHandler {
                     return;
                 }
                 answer(callbackId, locale, SAVED);
-                Exercise alternative = feedback.alternative(exerciseId, user).orElse(null);
+                Exercise alternative = feedback.alternative(assignmentId, exerciseId, user).orElse(null);
                 if (alternative == null) {
                     feedback.skipAlternative(assignmentId, exerciseId, user);
                     messageSender.sendText(user.getTgId(), botMessages.text(locale, "feedback.no_alternative"));

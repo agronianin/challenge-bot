@@ -18,9 +18,9 @@ public class UserMenuOpenAdminSectionActionHandler extends UserMenuActionHandler
     @Override
     public void handle(UserMenuActionContext context) {
         if (!context.user().isAdmin()) {
-            privateChatUpdateHandler.showMainMenu(context.privateChatId(), context.user());
+            privateChatUpdateHandler.showMainMenu(context.privateChatId(), context.messageId(), context.user());
             return;
         }
-        privateChatUpdateHandler.showAdminSectionMenu(context.privateChatId(), context.user().getLocale());
+        privateChatUpdateHandler.showAdminSectionMenu(context.privateChatId(), context.messageId(), context.user().getLocale());
     }
 }

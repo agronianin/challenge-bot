@@ -6,6 +6,7 @@ import com.pengrad.telegrambot.model.request.InlineKeyboardMarkup;
 import com.pengrad.telegrambot.model.request.KeyboardButtonRequestChat;
 import com.pengrad.telegrambot.model.request.KeyboardButtonRequestUsers;
 import com.pengrad.telegrambot.model.request.ReplyKeyboardMarkup;
+import java.math.BigDecimal;
 import java.util.Locale;
 import lombok.RequiredArgsConstructor;
 import su.msk.nlx2.challengebot.model.bot.AdminChallengeView;
@@ -62,6 +63,10 @@ public class AdminKeyboardFactory {
 
     public ReplyKeyboardMarkup challengeConfirmationKeyboard(Locale locale) {
         return new ReplyKeyboardMarkup(createChallengeLabel(locale), cancelLabel(locale)).resizeKeyboard(true).isPersistent(true);
+    }
+
+    public ReplyKeyboardMarkup percentKeyboard(Locale locale, BigDecimal defaultPercent) {
+        return new ReplyKeyboardMarkup(defaultPercent.toPlainString(), cancelLabel(locale)).resizeKeyboard(true).isPersistent(true);
     }
 
     public ReplyKeyboardMarkup difficultyKeyboard(Locale locale) {
@@ -125,7 +130,8 @@ public class AdminKeyboardFactory {
                             .callbackData(CHALLENGE_REPUBLISH_LAST_DAY_CALLBACK_PREFIX + challenge.id())
             );
         }
-        return markup;
+        return markup.addRow(new InlineKeyboardButton(botMessages.text(locale, "menu.admin.back_to_main"))
+                .callbackData(UserKeyboardFactory.USER_MENU_OPEN_ADMIN_SECTION_CALLBACK));
     }
 
     public InlineKeyboardMarkup confirmDeleteChallengeKeyboard(Locale locale, int challengeId) {

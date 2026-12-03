@@ -28,7 +28,7 @@ class DifficultyMigrationTest {
         String url = previousDatabase();
         try (HikariDataSource pool = open(url)) {
             JdbcTemplate db = new JdbcTemplate(pool);
-            assertThat(db.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(3);
+            assertThat(db.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(4);
             assertThat(db.queryForObject("SELECT max_pull_ups FROM tg_user", Integer.class)).isEqualTo(6);
             assertThat(db.queryForObject("SELECT max_push_ups FROM tg_user", Integer.class)).isNull();
             assertThat(db.queryForObject("SELECT difficulty FROM exercise WHERE id = 1", Integer.class)).isEqualTo(3);

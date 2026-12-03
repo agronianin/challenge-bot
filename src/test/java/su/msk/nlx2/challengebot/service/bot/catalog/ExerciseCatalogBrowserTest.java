@@ -95,7 +95,7 @@ class ExerciseCatalogBrowserTest {
         editor.handle(CHAT_ID, user, callback(card, "Edit"));
         InlineKeyboardMarkup edit = nextKeyboard(sent, null);
         editor.handle(CHAT_ID, user, callback(edit, "Calculation mode"));
-        InlineKeyboardMarkup mode = nextKeyboard(sent, "Calculation mode\nCurrent value: Calculated");
+        InlineKeyboardMarkup mode = nextKeyboard(sent, "Calculation mode\nCurrent value: Dynamic");
         editor.handle(CHAT_ID, user, callback(mode, "Cancel"));
         InlineKeyboardMarkup returned = nextKeyboard(sent, null);
         editor.handle(CHAT_ID, user, callback(returned, "← Back to exercise"));
@@ -154,8 +154,8 @@ class ExerciseCatalogBrowserTest {
         sent.verify(sender).sendVideo(CHAT_ID, exercise, "", "Video is unavailable.");
         sent.verify(sender).sendText(eq(CHAT_ID), text.capture(), keys.capture());
         assertThat(text.getValue()).contains(
-                "Calculation mode: Calculated",
-                "Constant amount added to calculated load: 15",
+                "Calculation mode: Dynamic",
+                "Constant amount added to base load: 15",
                 "Exercise ID: 13",
                 "Video path: ./videos/example.mp4",
                 "Telegram file_id: fixture-file-id",

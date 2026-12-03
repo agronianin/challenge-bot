@@ -140,6 +140,8 @@ class CatalogTelegramFlowTest {
         jdbc.update("INSERT INTO tg_user(tg_id, max_pull_ups, max_push_ups, role) VALUES (94, 5, 12, 'ADMIN'), (95, 4, 10, 'USER')");
         captureInlineKeyboard();
         when(sender.sendTextWithResult(eq(94L), anyString(), any(ReplyKeyboardMarkup.class))).thenReturn(new SentMessageInfo(7, null));
+        when(sender.sendTextWithResult(eq(95L), anyString(), any(InlineKeyboardMarkup.class))).thenReturn(new SentMessageInfo(9, null));
+        when(sender.sendTextWithResult(eq(96L), anyString(), any(InlineKeyboardMarkup.class))).thenReturn(new SentMessageInfo(null, null));
         start(94);
         click(94, button("Администрирование"));
         InOrder calls = inOrder(bot, sender);
@@ -147,11 +149,23 @@ class CatalogTelegramFlowTest {
         calls.verify(bot, times(2)).execute(any(AnswerCallbackQuery.class));
         calls.verify(sender).sendTextWithResult(eq(94L), contains("Выбери пользователя"),
                 argThat(keyboard -> BotUtils.toJson(keyboard).contains("request_users")));
+        shareAdminCandidate(95);
+        assertThat(users.getRequiredByTgId(95L).isAdmin()).isTrue();
+        verify(sender).sendTextWithResult(eq(95L), contains("права администратора"),
+                argThat(keyboard -> BotUtils.toJson(keyboard).contains("user_menu:open_admin_section")));
+
+        click(94, button("Администрирование"));
+        click(94, button("Добавить администратора"));
+        shareAdminCandidate(96);
+        assertThat(users.getRequiredByTgId(96L).isAdmin()).isTrue();
+        verify(sender).sendText(eq(94L), contains("Перешли пользователю ссылку"), any(InlineKeyboardMarkup.class));
+    }
+
+    private void shareAdminCandidate(int candidateId) {
         updates.process(List.of(BotUtils.parseUpdate("""
                 {"update_id":3,"message":{"message_id":8,"date":1,"from":{"id":94,"first_name":"Demo"},
-                "chat":{"id":94,"type":"private"},"users_shared":{"request_id":%d,"users":[{"user_id":95}]}}}
-                """.formatted(AdminKeyboardFactory.REQUEST_ID_ADD_ADMIN))));
-        assertThat(users.getRequiredByTgId(95L).isAdmin()).isTrue();
+                "chat":{"id":94,"type":"private"},"users_shared":{"request_id":%d,"users":[{"user_id":%d}]}}}
+                """.formatted(AdminKeyboardFactory.REQUEST_ID_ADD_ADMIN, candidateId))));
     }
 
     // Новый пользователь сохраняет два максимума по очереди и может отдельно изменить каждый из них.

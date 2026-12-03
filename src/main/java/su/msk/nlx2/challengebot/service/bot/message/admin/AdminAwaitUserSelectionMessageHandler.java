@@ -1,6 +1,8 @@
 package su.msk.nlx2.challengebot.service.bot.message.admin;
 
+import com.pengrad.telegrambot.model.request.InlineKeyboardMarkup;
 import com.pengrad.telegrambot.model.shared.SharedUser;
+import java.util.Locale;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import su.msk.nlx2.challengebot.model.TgUser;
@@ -31,6 +33,9 @@ public class AdminAwaitUserSelectionMessageHandler extends MessageHandler {
 
     @Override
     public void handle(MessageHandlerContext context) {
+        if (!context.admin() || context.privateChatId() != context.tgUserId()) {
+            return;
+        }
         if (context.message().usersShared() == null) {
             messageSender.sendText(
                     context.privateChatId(),
@@ -58,10 +63,29 @@ public class AdminAwaitUserSelectionMessageHandler extends MessageHandler {
         }
         TgUser promotedUser = userService.promoteToAdmin(users[0]);
         conversationService.clear(context.tgUserId());
+        boolean notified = notifyAdministrator(promotedUser);
+        String name = promotedUser.getName().replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+        String confirmation = botMessages.text(context.locale(), "admin.add_admin.success", name);
+        if (!notified) {
+            confirmation += "\n\n" + botMessages.text(context.locale(), "admin.add_admin.notification_failed");
+        }
         messageSender.sendText(
                 context.privateChatId(),
-                botMessages.text(context.locale(), "admin.add_admin.success", promotedUser.getName()),
+                confirmation,
                 userKeyboardFactory.mainMenu(context.locale(), true, context.activeParticipant())
         );
+    }
+
+    private boolean notifyAdministrator(TgUser user) {
+        Locale locale = botMessages.resolveLocale(user, null);
+        try {
+            return messageSender.sendTextWithResult(
+                    user.getTgId(),
+                    botMessages.text(locale, "admin.add_admin.notification"),
+                    new InlineKeyboardMarkup(userKeyboardFactory.administrationButton(locale))
+            ).messageId() != null;
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 }

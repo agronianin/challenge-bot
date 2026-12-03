@@ -55,12 +55,13 @@ public class UserKeyboardFactory {
             );
         }
         if (admin) {
-            keyboard.addRow(
-                    new InlineKeyboardButton(botMessages.text(locale, "menu.admin.section"))
-                            .callbackData(USER_MENU_OPEN_ADMIN_SECTION_CALLBACK)
-            );
+            keyboard.addRow(administrationButton(locale));
         }
         return keyboard;
+    }
+
+    public InlineKeyboardButton administrationButton(Locale locale) {
+        return new InlineKeyboardButton(botMessages.text(locale, "menu.admin.section")).callbackData(USER_MENU_OPEN_ADMIN_SECTION_CALLBACK);
     }
 
     public InlineKeyboardMarkup languageKeyboard(Locale locale) {

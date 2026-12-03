@@ -37,7 +37,7 @@ public class UserAwaitMaxPullUpsMessageHandler extends MessageHandler {
         messageSender.sendText(
                 chatId,
                 botMessages.text(locale, "user.onboarding.max_pull_ups.measure"),
-                adminKeyboardFactory.cancelOnly(locale).isPersistent(false).oneTimeKeyboard(true)
+                adminKeyboardFactory.cancelOnly(locale)
         );
     }
 
@@ -48,7 +48,7 @@ public class UserAwaitMaxPullUpsMessageHandler extends MessageHandler {
             messageSender.sendText(
                     context.privateChatId(),
                     botMessages.text(context.locale(), "user.onboarding.max_pull_ups.invalid"),
-                    adminKeyboardFactory.cancelOnly(context.locale()).isPersistent(false).oneTimeKeyboard(true)
+                    adminKeyboardFactory.cancelOnly(context.locale())
             );
             return;
         }
@@ -63,6 +63,11 @@ public class UserAwaitMaxPullUpsMessageHandler extends MessageHandler {
         messageSender.sendText(
                 context.privateChatId(),
                 botMessages.text(context.locale(), "user.onboarding.max_pull_ups.saved", maxPullUps),
+                adminKeyboardFactory.homeKeyboard(context.locale())
+        );
+        messageSender.sendText(
+                context.privateChatId(),
+                botMessages.text(context.locale(), "menu.main"),
                 userKeyboardFactory.mainMenu(context.locale(), user.isAdmin(), context.activeParticipant())
         );
     }

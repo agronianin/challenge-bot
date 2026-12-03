@@ -38,8 +38,16 @@ public class AdminKeyboardFactory {
 
     private final BotMessages botMessages;
 
+    public ReplyKeyboardMarkup homeKeyboard(Locale locale) {
+        return new ReplyKeyboardMarkup(botMessages.text(locale, "menu.main")).resizeKeyboard(true).isPersistent(true);
+    }
+
+    private ReplyKeyboardMarkup withHome(ReplyKeyboardMarkup keyboard, Locale locale) {
+        return keyboard.addRow(botMessages.text(locale, "menu.main")).resizeKeyboard(true).isPersistent(true);
+    }
+
     public ReplyKeyboardMarkup cancelOnly(Locale locale) {
-        return new ReplyKeyboardMarkup(cancelLabel(locale)).resizeKeyboard(true).isPersistent(true);
+        return withHome(new ReplyKeyboardMarkup(cancelLabel(locale)), locale);
     }
 
     public ReplyKeyboardMarkup addAdminKeyboard(Locale locale) {
@@ -49,7 +57,7 @@ public class AdminKeyboardFactory {
                 .requestName(true)
                 .requestUsername(true);
         KeyboardButton pickUser = new KeyboardButton(botMessages.text(locale, "menu.admin.pick_user")).requestUsers(requestUsers);
-        return new ReplyKeyboardMarkup(pickUser).addRow(cancelLabel(locale)).resizeKeyboard(true).isPersistent(true);
+        return withHome(new ReplyKeyboardMarkup(pickUser).addRow(cancelLabel(locale)), locale);
     }
 
     public ReplyKeyboardMarkup selectChatKeyboard(Locale locale) {
@@ -58,31 +66,29 @@ public class AdminKeyboardFactory {
                 .requestTitle(true)
                 .requestUsername(true);
         KeyboardButton pickChat = new KeyboardButton(botMessages.text(locale, "menu.admin.pick_chat")).requestChat(requestChat);
-        return new ReplyKeyboardMarkup(pickChat).addRow(cancelLabel(locale)).resizeKeyboard(true).isPersistent(true);
+        return withHome(new ReplyKeyboardMarkup(pickChat).addRow(cancelLabel(locale)), locale);
     }
 
     public ReplyKeyboardMarkup challengeConfirmationKeyboard(Locale locale) {
-        return new ReplyKeyboardMarkup(createChallengeLabel(locale), cancelLabel(locale)).resizeKeyboard(true).isPersistent(true);
+        return withHome(new ReplyKeyboardMarkup(createChallengeLabel(locale), cancelLabel(locale)), locale);
     }
 
     public ReplyKeyboardMarkup percentKeyboard(Locale locale, BigDecimal defaultPercent) {
-        return new ReplyKeyboardMarkup(defaultPercent.toPlainString(), cancelLabel(locale)).resizeKeyboard(true).isPersistent(true);
+        return withHome(new ReplyKeyboardMarkup(defaultPercent.toPlainString(), cancelLabel(locale)), locale);
     }
 
     public ReplyKeyboardMarkup difficultyKeyboard(Locale locale) {
-        return new ReplyKeyboardMarkup("1", "2", "3", "4", "5").addRow(cancelLabel(locale)).resizeKeyboard(true).isPersistent(true);
+        return withHome(new ReplyKeyboardMarkup("1", "2", "3", "4", "5").addRow(cancelLabel(locale)), locale);
     }
 
     public ReplyKeyboardMarkup timezoneKeyboard(Locale locale) {
-        return new ReplyKeyboardMarkup(TIMEZONE_ROW_1)
+        return withHome(new ReplyKeyboardMarkup(TIMEZONE_ROW_1)
                 .addRow(TIMEZONE_ROW_2)
                 .addRow(TIMEZONE_ROW_3)
                 .addRow(TIMEZONE_ROW_4)
                 .addRow(TIMEZONE_ROW_5)
                 .addRow(TIMEZONE_ROW_6)
-                .addRow(cancelLabel(locale))
-                .resizeKeyboard(true)
-                .isPersistent(true);
+                .addRow(cancelLabel(locale)), locale);
     }
 
     public InlineKeyboardMarkup adminSectionMenu(Locale locale) {

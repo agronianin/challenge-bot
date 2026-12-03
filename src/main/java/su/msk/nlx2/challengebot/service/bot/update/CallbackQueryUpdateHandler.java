@@ -105,8 +105,8 @@ public class CallbackQueryUpdateHandler {
         }
         if (adminPrivateChat && adminMenuActionHandlerProvider.handles(data)) {
             Integer messageId = callbackQuery.maybeInaccessibleMessage().messageId();
-            adminMenuActionHandlerProvider.handle(data, new AdminMenuActionContext(privateChatId, messageId, user));
             bot.execute(new AnswerCallbackQuery(callbackQuery.id()));
+            adminMenuActionHandlerProvider.handle(data, new AdminMenuActionContext(privateChatId, messageId, user));
             return;
         }
         if (data.startsWith(UserKeyboardFactory.SET_LOCALE_CALLBACK_PREFIX)) {

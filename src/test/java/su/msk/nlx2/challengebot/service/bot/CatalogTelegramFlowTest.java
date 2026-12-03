@@ -5,6 +5,7 @@ import com.pengrad.telegrambot.model.request.ForceReply;
 import com.pengrad.telegrambot.model.request.InlineKeyboardButton;
 import com.pengrad.telegrambot.model.request.InlineKeyboardMarkup;
 import com.pengrad.telegrambot.model.request.ReplyKeyboardMarkup;
+import com.pengrad.telegrambot.request.AnswerCallbackQuery;
 import com.pengrad.telegrambot.utility.BotUtils;
 import java.nio.file.Path;
 import java.time.LocalDate;
@@ -14,6 +15,7 @@ import java.util.List;
 import java.util.Locale;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.InOrder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -26,6 +28,7 @@ import su.msk.nlx2.challengebot.model.type.ChallengeJoinStatus;
 import su.msk.nlx2.challengebot.service.ChallengeParticipationService;
 import su.msk.nlx2.challengebot.service.DailyRunner;
 import su.msk.nlx2.challengebot.service.UserService;
+import su.msk.nlx2.challengebot.service.bot.keyboard.AdminKeyboardFactory;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -37,6 +40,7 @@ import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -128,6 +132,26 @@ class CatalogTelegramFlowTest {
         assertThat(buttonLabels()).containsExactly("К списку");
         click(41, button("К списку"));
         assertThat(buttonLabels()).doesNotContain("Тестовое движение");
+    }
+
+    // Клик подтверждается до отправки клавиатуры выбора, а ответ Telegram назначает выбранного администратора.
+    @Test
+    void opensAdminPickerFromTheAdminMenu() {
+        jdbc.update("INSERT INTO tg_user(tg_id, max_pull_ups, max_push_ups, role) VALUES (94, 5, 12, 'ADMIN'), (95, 4, 10, 'USER')");
+        captureInlineKeyboard();
+        when(sender.sendTextWithResult(eq(94L), anyString(), any(ReplyKeyboardMarkup.class))).thenReturn(new SentMessageInfo(7, null));
+        start(94);
+        click(94, button("Администрирование"));
+        InOrder calls = inOrder(bot, sender);
+        click(94, button("Добавить администратора"));
+        calls.verify(bot, times(2)).execute(any(AnswerCallbackQuery.class));
+        calls.verify(sender).sendTextWithResult(eq(94L), contains("Выбери пользователя"),
+                argThat(keyboard -> BotUtils.toJson(keyboard).contains("request_users")));
+        updates.process(List.of(BotUtils.parseUpdate("""
+                {"update_id":3,"message":{"message_id":8,"date":1,"from":{"id":94,"first_name":"Demo"},
+                "chat":{"id":94,"type":"private"},"users_shared":{"request_id":%d,"users":[{"user_id":95}]}}}
+                """.formatted(AdminKeyboardFactory.REQUEST_ID_ADD_ADMIN))));
+        assertThat(users.getRequiredByTgId(95L).isAdmin()).isTrue();
     }
 
     // Новый пользователь сохраняет два максимума по очереди и может отдельно изменить каждый из них.

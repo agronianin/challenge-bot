@@ -95,6 +95,16 @@
         </if>
     </update>
 
+    <update id="editLoad">
+        UPDATE exercise SET is_static_reps = #{fixed},
+            base_reps = CASE WHEN #{fixed} THEN base_reps ELSE #{amount} END,
+            static_reps = CASE WHEN #{fixed} THEN #{amount} ELSE 0 END
+        WHERE id = #{exercise.id}
+            AND is_static_reps IS #{exercise.staticReps}
+            AND base_reps IS #{exercise.baseReps}
+            AND static_reps IS #{exercise.staticRepsValue}
+    </update>
+
     <update id="editVideo">
         UPDATE exercise SET video_path = #{path}, file_id = #{fileId}
         WHERE id = #{exercise.id}

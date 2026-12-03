@@ -297,7 +297,7 @@ class SqliteChallengeIntegrationTest {
         }
         assertPublished(day, 11, 12, 13);
         assertThat(dayExercises.findByProgramDay_IdOrderById(day.getId())).singleElement().satisfies(link -> {
-            assertThat(link.getReps()).isEqualTo(10);
+            assertThat(link.getReps()).isEqualTo(11);
             assertThat(link.getExercise().getTypes()).extracting(ExerciseType::getName).containsExactly(TYPE_NAME);
             assertThat(link.getExercise().getFileId()).isEqualTo("telegram-file");
         });
@@ -497,32 +497,45 @@ class SqliteChallengeIntegrationTest {
         assertThat(exercises.findByName("Fixture B").orElseThrow().getDifficulty()).isOne();
     }
 
-    // Изменение одного поля сохраняет другие поля, но устаревшее значение и занятое имя блокируются.
+    // Редактор сохраняет точную нагрузку, блокирует устаревшую правку и сохраняет идентификатор и связи при переименовании.
     @Test
     void editsOnlyTheExpectedFieldAndKeepsExerciseId() {
         plannedDay();
         Exercise original = exercises.findByName(EXERCISE_NAME).orElseThrow();
+        original.setStaticRepsValue(5);
+        exercises.save(original);
         Exercise another = new Exercise();
         another.setName("Other exercise");
         another.setBaseReps(3);
         exercises.save(another);
         int id = original.getId();
 
-        assertThat(exercises.editField(id, ExerciseEditField.BASE, 10, 12)).isOne();
-        assertThat(exercises.editField(id, ExerciseEditField.BASE, 10, 15)).isZero();
+        // Значение меньше прежней добавки нельзя записать простым вычитанием из базовой нагрузки.
+        assertThat(original.getDynamicBaseReps()).isEqualTo(15);
+        assertThat(exercises.editLoad(original, false, 3)).isOne();
+        assertThat(exercises.editLoad(original, false, 15)).isZero();
+        Exercise updatedLoad = exercises.findById(id).orElseThrow();
+        assertThat(updatedLoad.getDynamicBaseReps()).isEqualTo(3);
+        assertThat(updatedLoad.getStaticRepsValue()).isZero();
         assertThat(exercises.editField(id, ExerciseEditField.COMMENT, null, "Описание")).isOne();
         assertThat(exercises.editField(id, ExerciseEditField.UNIT, RepsUnit.REPS, RepsUnit.SEC)).isOne();
-        assertThat(exercises.editField(id, ExerciseEditField.MODE, false, true)).isOne();
+        assertThat(exercises.editLoad(updatedLoad, true, updatedLoad.getDynamicBaseReps())).isOne();
+        assertThat(exercises.editLoad(updatedLoad, false, 9)).isZero();
         assertThat(exercises.editField(id, ExerciseEditField.NAME, EXERCISE_NAME, another.getName())).isZero();
         assertThat(exercises.editField(id, ExerciseEditField.NAME, EXERCISE_NAME, "New name")).isOne();
 
         Exercise changed = exercises.findByName("New name").orElseThrow();
         assertThat(changed.getId()).isEqualTo(id);
-        assertThat(changed.getBaseReps()).isEqualTo(12);
+        assertThat(changed.getStaticRepsValue()).isEqualTo(3);
         assertThat(changed.getComment()).isEqualTo("Описание");
         assertThat(changed.getStaticReps()).isTrue();
         assertThat(changed.getRepsUnit()).isEqualTo(RepsUnit.SEC);
         assertThat(changed.getTypes()).extracting(ExerciseType::getName).containsExactly(TYPE_NAME);
+
+        assertThat(exercises.editLoad(changed, false, changed.getStaticRepsValue())).isOne();
+        Exercise dynamicAgain = exercises.findById(id).orElseThrow();
+        assertThat(dynamicAgain.getStaticReps()).isFalse();
+        assertThat(dynamicAgain.getDynamicBaseReps()).isEqualTo(3);
     }
 
     // Редактор показывает текущее описание, экранирует HTML и сокращает длинную старую запись.

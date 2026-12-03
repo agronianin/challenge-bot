@@ -138,7 +138,7 @@ class ExerciseCatalogBrowserTest {
         assertThat(buttonLabels(current)).contains("All exercises", "Mobility").doesNotContain(TYPE);
     }
 
-    // Пользователь видит карточку и видео, администратор также получает путь, file_id и ID настроенной замены.
+    // Карточка и редактор показывают нагрузку выбранного режима, технические сведения доступны администратору.
     @Test
     void videoDetailsAndEditingAreRestrictedToAdmins() {
         Exercise exercise = exercise(13, "One < two", "Mobility", true);
@@ -162,23 +162,35 @@ class ExerciseCatalogBrowserTest {
         ArgumentCaptor<InlineKeyboardMarkup> keys = ArgumentCaptor.forClass(InlineKeyboardMarkup.class);
         sent.verify(sender).editText(eq(CHAT_ID), eq(MENU_ID), text.capture(), keys.capture());
         assertThat(text.getValue()).contains(
-                "One &lt; two", "Types: Mobility", "Base load: 10", "Calculation mode: Fixed", "Fixed standard load: 15", "Load unit: Seconds",
+                "One &lt; two", "Types: Mobility", "Calculation mode: Fixed", "Fixed standard load: 15", "Load unit: Seconds",
                 "Enabled: Yes", "Selection group: 2", "Difficulty: 4/5", "Keep your hands &amp; feet steady."
-        ).doesNotContain("./videos/example.mp4", "fixture-file-id", "Configured alternative ID:");
+        ).doesNotContain("Base load:", "./videos/example.mp4", "fixture-file-id", "Configured alternative ID:");
         assertThat(buttonLabels(keys.getValue())).containsExactly("Back to list");
 
+        TgUser admin = user(UserRole.ADMIN);
+        editor.handle(CHAT_ID, admin, "xed:open:13");
+        assertThat(buttonLabels(nextKeyboard(sent, null))).contains("Fixed standard load").doesNotContain("Base amount");
+
+        // Старая динамическая запись хранит базу 10 и добавку 15, которые должны отображаться одним числом.
         exercise.setStaticReps(false);
-        browser.showCard(CHAT_ID, user(UserRole.ADMIN), 13);
+        browser.showCard(CHAT_ID, admin, 13);
         sent.verify(sender).editText(eq(CHAT_ID), eq(MENU_ID), text.capture(), keys.capture());
         assertThat(text.getValue()).contains(
                 "Calculation mode: Dynamic",
-                "Constant amount added to base load: 15",
+                "Base load: 25",
                 "Exercise ID: 13",
                 "Video path: ./videos/example.mp4",
                 "Telegram file_id: fixture-file-id",
                 "Configured alternative ID: 8"
-        );
+        ).doesNotContain("Constant amount", "Fixed standard load:");
         assertThat(callback(keys.getValue(), "Edit")).isEqualTo("xed:open:13");
+
+        editor.handle(CHAT_ID, admin, callback(keys.getValue(), "Edit"));
+        InlineKeyboardMarkup edit = nextKeyboard(sent, null);
+        assertThat(buttonLabels(edit)).contains("Base amount").doesNotContain("Constant amount added to base load", "Fixed standard load");
+        when(sender.sendTextWithResult(eq(CHAT_ID), anyString(), any(Keyboard.class))).thenReturn(new SentMessageInfo(26, null));
+        editor.handle(CHAT_ID, admin, callback(edit, "Base amount"));
+        nextKeyboard(sent, "Base amount\nCurrent value: 25");
     }
 
     // Выключенное упражнение скрыто даже по прямой кнопке, а у администратора отмечено в списке.

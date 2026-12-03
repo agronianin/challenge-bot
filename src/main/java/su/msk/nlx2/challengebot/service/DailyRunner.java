@@ -176,7 +176,7 @@ public class DailyRunner {
         DayExercise dayExercise = new DayExercise();
         dayExercise.setProgramDay(day);
         dayExercise.setExercise(exercise);
-        dayExercise.setReps(repsCalculator.calculateProgramReps(exercise));
+        dayExercise.setReps(repsCalculator.calculateProgramReps(exercise, day));
         return dayExercise;
     }
 

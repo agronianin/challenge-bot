@@ -44,6 +44,10 @@ public class Exercise {
 
     private String fileId;
 
+    public int getDynamicBaseReps() {
+        return (int) Math.min(Integer.MAX_VALUE, (long) baseReps + staticRepsValue);
+    }
+
     public String normalizedSelectionGroup() {
         return selectionGroup == null || selectionGroup.isBlank() ? null : selectionGroup.trim();
     }

@@ -209,6 +209,47 @@ class CatalogTelegramFlowTest {
                 """, String.class)).isEqualTo("1.25");
     }
 
+    // В личке после отдыха снижается общий прирост, а ручная динамическая замена получает тот же коэффициент дня.
+    @Test
+    void publishesRestAdjustedLoadForTheOriginalAndItsReplacement() {
+        String today = LocalDate.now(ZoneOffset.UTC).toString();
+        jdbc.update("INSERT INTO tg_user (id, tg_id, max_pull_ups, max_push_ups) VALUES (84, 84, 6, 12)");
+        jdbc.update("INSERT INTO exercise (id, name, base_reps, difficulty) VALUES (85, 'Простое движение', 80, 1)");
+        jdbc.update("""
+                INSERT INTO exercise (id, name, base_reps, difficulty, alternative_exercise_id)
+                VALUES (86, 'Основное движение', 100, 3, 85)
+                """);
+        jdbc.update("INSERT INTO exercise_type_link (exercise_id, type_name) VALUES (85, 'пресс'), (86, 'пресс')");
+        jdbc.update("INSERT INTO chat (tg_chat_id) VALUES (-87)");
+        jdbc.update("""
+                INSERT INTO program (id, chat_tg_id, days_total, start_date, post_time, timezone, status, rest_day_frequency)
+                VALUES (87, -87, 6, date(?, '-3 day'), '08:00', 'UTC', 'ACTIVE', 4)
+                """, today);
+        jdbc.update("INSERT INTO program_day (id, program_id, day_index, date, status) VALUES (88, 87, 4, ?, 'published')", today);
+        jdbc.update("INSERT INTO program_participant (program_id, user_id, joined_at, active) VALUES (87, 84, CURRENT_TIMESTAMP, 1)");
+        jdbc.update("INSERT INTO day_exercise (id, program_day_id, exercise_id, reps) VALUES (89, 88, 86, 120)");
+        TgUser participant = users.getRequiredByTgId(84L);
+        Locale locale = Locale.forLanguageTag("ru");
+        captureInlineKeyboard();
+        doAnswer(call -> {
+            keyboard = call.getArgument(4);
+            return null;
+        }).when(sender).sendVideo(eq(84L), any(), anyString(), anyString(), any(InlineKeyboardMarkup.class));
+
+        assertThat(daily.sendCurrentPublishedDayToUser(87, participant, locale)).isTrue();
+        verify(sender).sendVideo(eq(84L), any(), contains("Количество: 120"), anyString(), any(InlineKeyboardMarkup.class));
+
+        jdbc.update("UPDATE program_day SET date = date(?, '-2 day') WHERE id = 88", today);
+        jdbc.update("INSERT INTO program_day (id, program_id, day_index, date, status) VALUES (90, 87, 6, ?, 'published')", today);
+        jdbc.update("INSERT INTO day_exercise (id, program_day_id, exercise_id, reps) VALUES (91, 90, 86, 110)");
+        assertThat(daily.sendCurrentPublishedDayToUser(87, participant, locale)).isTrue();
+        verify(sender).sendVideo(eq(84L), any(), contains("Количество: 110"), anyString(), any(InlineKeyboardMarkup.class));
+        click(84, button("Очень тяжело"));
+        click(84, button("Нет"));
+        click(84, button("Попробовать: Простое движение"));
+        verify(sender).sendVideo(eq(84L), any(), contains("Количество: 88"), anyString(), any(InlineKeyboardMarkup.class));
+    }
+
     private void assertMaxima(long tgId, Integer pullUps, Integer pushUps) {
         TgUser user = users.getRequiredByTgId(tgId);
         assertThat(user.getMaxPullUps()).isEqualTo(pullUps);

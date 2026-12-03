@@ -104,20 +104,19 @@ public class ExerciseCatalogBrowser {
         String unit = botMessages.text(locale, exercise.getRepsUnit() == RepsUnit.SEC ? "catalog.seconds" : "catalog.repetitions");
         boolean fixed = Boolean.TRUE.equals(exercise.getStaticReps());
         String mode = botMessages.text(locale, fixed ? "editor.fixed" : "editor.calculated");
-        String amountLabel = botMessages.text(locale, fixed ? "catalog.fixed_value" : "catalog.constant_addition");
+        String amountLabel = botMessages.text(locale, fixed ? "catalog.fixed_value" : "catalog.base_value");
         String text = botMessages.text(
                 locale,
-                "catalog.card",
+                "catalog.exercise_card",
                 exercise.getName(),
                 valueOrDash(String.join(", ", typeNames(List.of(exercise)))),
-                exercise.getBaseReps(),
                 mode,
-                exercise.getStaticRepsValue(),
+                amountLabel,
+                fixed ? exercise.getStaticRepsValue() : exercise.getDynamicBaseReps(),
                 unit,
                 yesNo(locale, exercise.getEnabled()),
                 valueOrDash(exercise.getSelectionGroup()),
                 valueOrDash(exercise.getComment()),
-                amountLabel,
                 exercise.getDifficulty()
         );
         if (admin) {

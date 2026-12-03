@@ -1,6 +1,7 @@
 package su.msk.nlx2.challengebot.repository;
 
 import java.util.List;
+import java.util.Optional;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.springframework.transaction.annotation.Transactional;
@@ -9,6 +10,8 @@ import su.msk.nlx2.challengebot.model.PastExercise;
 
 @Mapper
 public interface DayExerciseRepository {
+    Optional<DayExercise> findById(int id);
+
     List<DayExercise> findByProgramDay_IdOrderById(Integer programDayId);
 
     List<PastExercise> findPriorExercises(@Param("programId") Integer programId, @Param("dayIndex") int dayIndex);

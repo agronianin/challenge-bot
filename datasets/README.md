@@ -10,7 +10,7 @@ UTF-8 с заголовками:
 name,type_name,base_reps,is_static_reps,static_reps,reps_unit,enabled,selection_group,video_path,comment,difficulty
 ```
 
-- `name`, `type_name`, `base_reps`, `is_static_reps`, `static_reps` обязательны. Числа — целые неотрицательные; для boolean используй `true/false`.
+- `name`, `type_name`, `base_reps`, `is_static_reps`, `static_reps` обязательны. Числа — целые неотрицательные, логические значения — `true/false`. Для динамического режима укажи базу в `base_reps`, `is_static_reps=false` и `static_reps=0`. Ненулевая добавка в старом CSV входит в базу. Для фиксированного режима укажи `is_static_reps=true` и стандарт в `static_reps`.
 - Несколько типов разделяются `;` (также принимается `|`); неизвестные типы создаются автоматически.
 - `reps_unit`: `repetitions` или `seconds`, по умолчанию `repetitions`.
 - `enabled` необязателен: при отсутствии/пустом значении сохраняется прежнее, для нового упражнения — `true`.

@@ -10,6 +10,10 @@
                      select="su.msk.nlx2.challengebot.repository.ExerciseRepository.findById" fetchType="eager"/>
     </resultMap>
 
+    <select id="findById" resultMap="dayExercise">
+        SELECT * FROM day_exercise WHERE id = #{id}
+    </select>
+
     <select id="findByProgramDay_IdOrderById" resultMap="dayExercise">
         SELECT * FROM day_exercise
         WHERE program_day_id = #{programDayId}

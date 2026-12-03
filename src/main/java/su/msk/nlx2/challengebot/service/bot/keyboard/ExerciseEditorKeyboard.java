@@ -8,7 +8,6 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
-import su.msk.nlx2.challengebot.model.Exercise;
 import su.msk.nlx2.challengebot.model.ExerciseType;
 import su.msk.nlx2.challengebot.model.message.ExerciseEditState;
 import su.msk.nlx2.challengebot.model.message.ExerciseEditState.CatalogPosition;
@@ -25,9 +24,8 @@ public class ExerciseEditorKeyboard {
     public InlineKeyboardMarkup menu(Locale locale, ExerciseEditState state) {
         InlineKeyboardMarkup keyboard = new InlineKeyboardMarkup();
         for (ExerciseEditField field : ExerciseEditField.values()) {
-            if (field != ExerciseEditField.NEW_TYPE
-                    && !(field == ExerciseEditField.GROUP && Exercise.isBuiltInAlternativeGroup(state.exercise().normalizedSelectionGroup()))) {
-                keyboard.addRow(new InlineKeyboardButton(fieldLabel(locale, state.exercise(), field)).callbackData(callback(state, field.key())));
+            if (field.isAvailable(state.exercise())) {
+                keyboard.addRow(new InlineKeyboardButton(fieldLabel(locale, field)).callbackData(callback(state, field.key())));
             }
         }
         return keyboard.addRow(button(locale, state, "card", "card"));
@@ -38,9 +36,9 @@ public class ExerciseEditorKeyboard {
         return new InlineKeyboardMarkup(new InlineKeyboardButton(messages.text(locale, "catalog.back")).callbackData(callback));
     }
 
-    public String fieldLabel(Locale locale, Exercise exercise, ExerciseEditField field) {
+    public String fieldLabel(Locale locale, ExerciseEditField field) {
         if (field == ExerciseEditField.FIXED) {
-            return messages.text(locale, Boolean.TRUE.equals(exercise.getStaticReps()) ? "catalog.fixed_value" : "catalog.constant_addition");
+            return messages.text(locale, "catalog.fixed_value");
         }
         return messages.text(locale, "editor.field." + field.key());
     }

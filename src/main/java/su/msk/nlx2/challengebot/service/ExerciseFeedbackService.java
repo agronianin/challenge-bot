@@ -13,6 +13,7 @@ import su.msk.nlx2.challengebot.model.Exercise;
 import su.msk.nlx2.challengebot.model.ExercisePreference;
 import su.msk.nlx2.challengebot.model.TgUser;
 import su.msk.nlx2.challengebot.model.bot.PersonalExercise;
+import su.msk.nlx2.challengebot.repository.DayExerciseRepository;
 import su.msk.nlx2.challengebot.repository.ExercisePreferenceRepository;
 import su.msk.nlx2.challengebot.repository.ExerciseRepository;
 
@@ -21,6 +22,7 @@ import su.msk.nlx2.challengebot.repository.ExerciseRepository;
 public class ExerciseFeedbackService {
     private final ExercisePreferenceRepository preferences;
     private final ExerciseRepository exercises;
+    private final DayExerciseRepository assignments;
     private final ExerciseAlternativeService alternatives;
     private final RepsCalculator repsCalculator;
 
@@ -32,7 +34,7 @@ public class ExerciseFeedbackService {
         if (substituted) {
             preferences.retirePreviousAssignment(user.getId(), original.getId(), assignment.getId());
         }
-        return exercise == null ? null : issue(assignment.getId(), exercise, user, substituted);
+        return exercise == null ? null : issue(assignment, exercise, user, substituted);
     }
 
     public boolean isPending(int assignmentId, int exerciseId, TgUser user) {
@@ -68,19 +70,24 @@ public class ExerciseFeedbackService {
         if (replacement == null) {
             return null;
         }
-        PersonalExercise issued = issue(assignmentId, replacement, user, true);
+        DayExercise assignment = assignments.findById(assignmentId).orElse(null);
+        if (assignment == null) {
+            return null;
+        }
+        PersonalExercise issued = issue(assignment, replacement, user, true);
         if (issued != null) {
             preferences.chooseReplacement(user.getId(), exerciseId, assignmentId, alternativeId);
         }
         return issued;
     }
 
-    private PersonalExercise issue(int assignmentId, Exercise exercise, TgUser user, boolean replacement) {
-        if (preferences.issue(user.getId(), exercise.getId(), assignmentId) == 0) {
+    private PersonalExercise issue(DayExercise assignment, Exercise exercise, TgUser user, boolean replacement) {
+        if (preferences.issue(user.getId(), exercise.getId(), assignment.getId()) == 0) {
             return null;
         }
         BigDecimal multiplier = preference(exercise, user).multiplier();
-        return new PersonalExercise(exercise, repsCalculator.calculatePersonalReps(exercise, user, multiplier), replacement);
+        int reps = repsCalculator.calculatePersonalReps(exercise, assignment.getProgramDay(), user, multiplier);
+        return new PersonalExercise(exercise, reps, replacement);
     }
 
     private Optional<Exercise> resolve(Exercise exercise, int assignmentId, TgUser user, Set<Integer> seen) {

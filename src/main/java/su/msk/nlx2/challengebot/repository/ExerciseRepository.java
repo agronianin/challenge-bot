@@ -51,6 +51,8 @@ public interface ExerciseRepository {
             @Param("value") Object value
     );
 
+    int editLoad(@Param("exercise") Exercise exercise, @Param("fixed") boolean fixed, @Param("amount") int amount);
+
     int editVideo(
             @Param("exercise") Exercise exercise,
             @Param("path") String path,

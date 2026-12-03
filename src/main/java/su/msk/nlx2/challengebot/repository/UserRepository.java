@@ -34,6 +34,9 @@ public interface UserRepository {
     @Update("UPDATE tg_user SET max_pull_ups = #{maxPullUps} WHERE id = #{id}")
     void updateMaxPullUps(TgUser tgUser);
 
+    @Update("UPDATE tg_user SET max_push_ups = #{maxPushUps} WHERE id = #{id}")
+    void updateMaxPushUps(TgUser tgUser);
+
     @Update("""
             UPDATE tg_user SET role = 'ADMIN'
             WHERE tg_id = #{tgId} AND NOT EXISTS (SELECT 1 FROM tg_user WHERE role = 'ADMIN')

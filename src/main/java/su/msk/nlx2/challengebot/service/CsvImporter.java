@@ -28,6 +28,7 @@ import su.msk.nlx2.challengebot.repository.ExerciseRepository;
 public class CsvImporter {
     private static final String HEADER_NAME = "name";
     private static final String HEADER_TYPE_NAME = "type_name";
+    private static final String HEADER_DIFFICULTY = "difficulty";
     private static final String HEADER_BASE_REPS = "base_reps";
     private static final String HEADER_IS_STATIC_REPS = "is_static_reps";
     private static final String HEADER_STATIC_REPS = "static_reps";
@@ -81,6 +82,13 @@ public class CsvImporter {
         String selectionGroup = getOptionalValue(record, HEADER_SELECTION_GROUP);
         String videoPath = getOptionalValue(record, HEADER_VIDEO_PATH);
         String comment = getOptionalValue(record, HEADER_COMMENT);
+        String difficulty = getOptionalValue(record, HEADER_DIFFICULTY);
+        if (difficulty != null) {
+            if (!difficulty.matches("[1-5]")) {
+                throw rowError(record, "Поле \"" + HEADER_DIFFICULTY + "\" должно быть целым числом от 1 до 5.");
+            }
+            exercise.setDifficulty(Integer.parseInt(difficulty));
+        }
         exercise.setName(name);
         exercise.getTypes().clear();
         exercise.getTypes().addAll(types);

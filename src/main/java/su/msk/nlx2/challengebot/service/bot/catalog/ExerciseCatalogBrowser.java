@@ -113,7 +113,8 @@ public class ExerciseCatalogBrowser {
                 yesNo(locale, exercise.getEnabled()),
                 valueOrDash(exercise.getSelectionGroup()),
                 valueOrDash(exercise.getComment()),
-                amountLabel
+                amountLabel,
+                exercise.getDifficulty()
         );
         if (admin) {
             text += "\n" + botMessages.text(

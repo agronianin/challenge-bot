@@ -164,7 +164,7 @@ public class CallbackQueryUpdateHandler {
             return;
         }
         String key = switch (result.status()) {
-            case SETUP_REQUIRED -> "challenge.join.setup_required";
+            case SETUP_REQUIRED -> "challenge.join.training_setup_required";
             case PROGRAM_NOT_ACTIVE -> "challenge.join.not_active";
             case PROGRAM_NOT_FOUND -> "challenge.join.not_found";
             case SUCCESS -> "challenge.join.success";

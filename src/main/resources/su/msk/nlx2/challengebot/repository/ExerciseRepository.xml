@@ -4,6 +4,7 @@
     <resultMap id="exercise" type="su.msk.nlx2.challengebot.model.Exercise" autoMapping="false">
         <id property="id" column="id"/>
         <result property="name" column="name"/>
+        <result property="difficulty" column="difficulty"/>
         <result property="baseReps" column="base_reps"/>
         <result property="staticReps" column="is_static_reps"/>
         <result property="staticRepsValue" column="static_reps"/>
@@ -39,7 +40,9 @@
     </select>
 
     <insert id="insert" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
-        INSERT INTO exercise (name, base_reps, is_static_reps, static_reps, reps_unit, enabled, selection_group, comment, video_path, file_id)
+        INSERT INTO exercise (
+            name, base_reps, is_static_reps, static_reps, reps_unit, enabled, selection_group, comment, video_path, file_id, difficulty
+        )
         VALUES (
             #{name},
             #{baseReps},
@@ -50,13 +53,15 @@
             #{selectionGroup},
             #{comment},
             #{videoPath},
-            #{fileId}
+            #{fileId},
+            #{difficulty}
         )
     </insert>
 
     <update id="update">
         UPDATE exercise
         SET name = #{name},
+            difficulty = #{difficulty},
             base_reps = #{baseReps},
             is_static_reps = #{staticReps},
             static_reps = #{staticRepsValue},

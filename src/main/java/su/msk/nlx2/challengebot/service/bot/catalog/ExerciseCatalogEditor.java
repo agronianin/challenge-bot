@@ -154,7 +154,10 @@ public class ExerciseCatalogEditor {
         }
         session.setExerciseEdit(state);
         sender.sendText(chatId, title, keyboards.field(locale, state));
-        if (field == ExerciseEditField.MODE || field == ExerciseEditField.UNIT || field == ExerciseEditField.ENABLED) {
+        if (switch (field) {
+            case MODE, UNIT, ENABLED, DIFFICULTY -> true;
+            default -> false;
+        }) {
             return;
         }
         String prompt = messages.text(locale, "editor.prompt." + field.key());
@@ -254,6 +257,8 @@ public class ExerciseCatalogEditor {
             finish(chatId, locale, state, exercises.editField(exercise.getId(), field, field.readFrom(exercise), Boolean.valueOf(action)));
         } else if (field == ExerciseEditField.UNIT && (action.equals("REPS") || action.equals("SEC"))) {
             finish(chatId, locale, state, exercises.editField(exercise.getId(), field, field.readFrom(exercise), RepsUnit.valueOf(action)));
+        } else if (field == ExerciseEditField.DIFFICULTY && action.matches("[1-5]")) {
+            finish(chatId, locale, state, exercises.editField(exercise.getId(), field, field.readFrom(exercise), Integer.parseInt(action)));
         }
     }
 

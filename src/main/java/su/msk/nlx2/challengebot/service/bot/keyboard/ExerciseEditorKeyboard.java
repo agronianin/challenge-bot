@@ -5,6 +5,7 @@ import com.pengrad.telegrambot.model.request.InlineKeyboardMarkup;
 import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import su.msk.nlx2.challengebot.model.Exercise;
@@ -42,6 +43,10 @@ public class ExerciseEditorKeyboard {
         switch (state.field()) {
             case MODE -> keyboard.addRow(button(locale, state, "calculated", "false"), button(locale, state, "fixed", "true"));
             case ENABLED -> keyboard.addRow(button(locale, state, "on", "true"), button(locale, state, "off", "false"));
+            case DIFFICULTY -> keyboard.addRow(IntStream.rangeClosed(1, 5)
+                    .mapToObj(Integer::toString)
+                    .map(value -> new InlineKeyboardButton(value).callbackData(callback(state, value)))
+                    .toArray(InlineKeyboardButton[]::new));
             case UNIT -> keyboard.addRow(button(locale, state, "reps", "REPS"), button(locale, state, "seconds", "SEC"));
             default -> {
                 if (state.field().canClear()) {

@@ -20,11 +20,17 @@ public class TgUser {
 
     private Integer maxPullUps;
 
+    private Integer maxPushUps;
+
     private UserRole role = UserRole.USER;
 
     private Locale locale;
 
     private boolean activeParticipant;
+
+    public boolean hasTrainingMaxima() {
+        return maxPullUps != null && maxPushUps != null;
+    }
 
     public boolean isAdmin() {
         return role == UserRole.ADMIN;

@@ -77,7 +77,7 @@ public class DailyRunner {
         if (day == null) {
             return false;
         }
-        if (isRestDay(day)) {
+        if (day.isRestDay()) {
             sendPersonalRestDay(day, user, locale);
             return true;
         }
@@ -94,12 +94,17 @@ public class DailyRunner {
         if (day == null) {
             return ProgramActionResult.NO_CHANGES;
         }
-        deleteGroupMessages(day);
-        if (isRestDay(day)) {
+        if (day.isRestDay()) {
+            deleteGroupMessages(day);
             sendGroupRestDay(day);
             return ProgramActionResult.SUCCESS;
         }
-        sendGroupDay(day, getOrCreateDayExercises(day));
+        List<DayExercise> dayExercises = dayExerciseRepository.findByProgramDay_IdOrderById(day.getId());
+        if (dayExercises.isEmpty()) {
+            return ProgramActionResult.NO_CHANGES;
+        }
+        deleteGroupMessages(day);
+        sendGroupDay(day, dayExercises);
         return ProgramActionResult.SUCCESS;
     }
 
@@ -115,10 +120,10 @@ public class DailyRunner {
         if (day == null || !DAY_STATUS_PLANNED.equals(day.getStatus())) {
             return;
         }
-        boolean rest = isRestDay(day);
+        boolean rest = day.isRestDay();
         List<DayExercise> exercises = rest ? List.of() : transactions.execute(status -> getOrCreateDayExercises(day));
         if (!rest && exercises.isEmpty()) {
-            log.warn("No exercises selected for programId={}, dayId={}", program.getId(), day.getId());
+            log.warn("Catalog cannot supply the required daily exercises for programId={}, dayId={}", program.getId(), day.getId());
             return;
         }
         // После частичной отправки в Telegram могли остаться сообщения предыдущей попытки.
@@ -147,11 +152,6 @@ public class DailyRunner {
         }
     }
 
-    private boolean isRestDay(ProgramDay day) {
-        Integer frequency = day.getProgram().getRestDayFrequency();
-        return frequency != null && frequency > 0 && day.getDayIndex() % (frequency + 1) == 0;
-    }
-
     private List<DayExercise> getOrCreateDayExercises(ProgramDay day) {
         List<DayExercise> existingExercises = dayExerciseRepository.findByProgramDay_IdOrderById(day.getId());
         if (!existingExercises.isEmpty()) {
@@ -159,10 +159,8 @@ public class DailyRunner {
         }
         List<Exercise> selectedExercises = exerciseSelector.selectDailyExercises(
                 exerciseRepository.findAll(),
-                day.getProgram().getTypesPerDay(),
-                day.getProgram().getExercisesPerDay(),
-                dayExerciseRepository.previousDayTypes(day.getProgram().getId(), day.getDayIndex()),
-                dayExerciseRepository.previousExerciseIds(day.getProgram().getId(), day.getDayIndex())
+                day,
+                dayExerciseRepository.findPriorExercises(day.getProgram().getId(), day.getDayIndex())
         );
         List<DayExercise> dayExercises = selectedExercises.stream()
                 .map(exercise -> createDayExercise(day, exercise))

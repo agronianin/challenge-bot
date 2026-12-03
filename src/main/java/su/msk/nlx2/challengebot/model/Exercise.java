@@ -11,11 +11,16 @@ import su.msk.nlx2.challengebot.model.type.RepsUnit;
 @Setter
 @NoArgsConstructor
 public class Exercise {
+    public static final String PULL_UPS_GROUP = "1";
+    public static final String PUSH_UPS_GROUP = "2";
+
     private Integer id;
 
     private String name;
 
     private Set<ExerciseType> types = new HashSet<>();
+
+    private int difficulty = 3;
 
     private Integer baseReps;
 
@@ -34,4 +39,8 @@ public class Exercise {
     private String videoPath;
 
     private String fileId;
+
+    public String normalizedSelectionGroup() {
+        return selectionGroup == null || selectionGroup.isBlank() ? null : selectionGroup.trim();
+    }
 }

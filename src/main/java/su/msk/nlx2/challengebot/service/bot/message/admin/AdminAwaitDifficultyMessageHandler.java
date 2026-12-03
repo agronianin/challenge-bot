@@ -15,7 +15,7 @@ import org.springframework.stereotype.Component;
 
 @Component
 @RequiredArgsConstructor
-public class AdminAwaitExercisesPerDayMessageHandler extends MessageHandler {
+public class AdminAwaitDifficultyMessageHandler extends MessageHandler {
     private final MessageSender messageSender;
     private final BotMessages botMessages;
     private final ConversationService conversationService;
@@ -23,22 +23,22 @@ public class AdminAwaitExercisesPerDayMessageHandler extends MessageHandler {
 
     @Override
     public ConversationStep getStep() {
-        return ConversationStep.CREATE_CHALLENGE_AWAIT_EXERCISES_PER_DAY;
+        return ConversationStep.CREATE_CHALLENGE_AWAIT_DIFFICULTY;
     }
 
     @Override
     public void handle(MessageHandlerContext context) {
         Integer value = MessageParsingUtils.parsePositiveInteger(context.text());
-        if (value == null) {
+        if (value == null || value > 5) {
             messageSender.sendText(
                     context.privateChatId(),
-                    botMessages.text(context.locale(), "common.invalid_positive_integer"),
-                    adminKeyboardFactory.cancelOnly(context.locale())
+                    botMessages.text(context.locale(), "challenge.create.invalid_difficulty"),
+                    adminKeyboardFactory.difficultyKeyboard(context.locale())
             );
             return;
         }
         ConversationSession session = conversationService.find(context.tgUserId()).orElseThrow();
-        session.setExercisesPerDay(value);
+        session.setDifficulty(value);
         session.setStep(ConversationStep.CREATE_CHALLENGE_AWAIT_TYPES_PER_DAY);
         messageSender.sendText(
                 context.privateChatId(),

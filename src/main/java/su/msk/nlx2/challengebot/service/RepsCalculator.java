@@ -9,48 +9,62 @@ import su.msk.nlx2.challengebot.model.TgUser;
 
 @Service
 public class RepsCalculator {
-    private static final int BASELINE_PULL_UPS = 10;
-    private static final double MIN_USER_MULTIPLIER = 0.2;
+    private static final BigDecimal BASELINE_PULL_UPS = BigDecimal.TEN;
+    private static final BigDecimal BASELINE_PUSH_UPS = BigDecimal.valueOf(20);
+    private static final BigDecimal MIN_USER_MULTIPLIER = new BigDecimal("0.2");
 
     public int calculate(int baseReps, int dayIndex, double growthPercent, String roundMode) {
-        double factor = 1 + growthPercent * (dayIndex - 1);
-        double value = baseReps * factor;
-
-        return switch (roundMode) {
-            case "ceil" -> (int) Math.ceil(value);
-            case "floor" -> (int) Math.floor(value);
-            case "round" -> BigDecimal.valueOf(value).setScale(0, RoundingMode.HALF_UP).intValue();
+        BigDecimal growth = BigDecimal.valueOf(growthPercent).multiply(BigDecimal.valueOf(dayIndex - 1L));
+        BigDecimal value = BigDecimal.valueOf(baseReps).multiply(BigDecimal.ONE.add(growth));
+        RoundingMode mode = switch (roundMode) {
+            case "ceil" -> RoundingMode.CEILING;
+            case "floor" -> RoundingMode.FLOOR;
+            case "round" -> RoundingMode.HALF_UP;
             default -> throw new IllegalArgumentException("Unsupported roundMode: " + roundMode);
         };
+        return boundedCount(value.setScale(0, mode));
     }
 
     public int calculateProgramReps(Exercise exercise, int dayIndex, double growthPercent, String roundMode) {
-        return calculatePersonalReps(exercise, dayIndex, growthPercent, roundMode, BASELINE_PULL_UPS);
+        return calculatePersonalReps(exercise, dayIndex, growthPercent, roundMode, BigDecimal.ONE);
     }
 
     public int calculatePersonalReps(DayExercise dayExercise, TgUser user, double growthPercent, String roundMode) {
+        Exercise exercise = dayExercise.getExercise();
         return calculatePersonalReps(
-                dayExercise.getExercise(),
+                exercise,
                 dayExercise.getProgramDay().getDayIndex(),
                 growthPercent,
                 roundMode,
-                user.getMaxPullUps()
+                userMultiplier(exercise.normalizedSelectionGroup(), user.getMaxPullUps(), user.getMaxPushUps())
         );
     }
 
-    private int calculatePersonalReps(Exercise exercise, int dayIndex, double growthPercent, String roundMode, Integer maxPullUps) {
+    private int calculatePersonalReps(Exercise exercise, int dayIndex, double growthPercent, String roundMode, BigDecimal multiplier) {
         if (Boolean.TRUE.equals(exercise.getStaticReps())) {
             return exercise.getStaticRepsValue();
         }
         int calculatedBase = calculate(exercise.getBaseReps(), dayIndex, growthPercent, roundMode);
-        int personalBase = (int) Math.ceil(calculatedBase * userMultiplier(maxPullUps));
-        return exercise.getStaticRepsValue() + personalBase;
+        BigDecimal personal = BigDecimal.valueOf(calculatedBase).multiply(multiplier).setScale(0, RoundingMode.CEILING);
+        return boundedCount(personal.add(BigDecimal.valueOf(exercise.getStaticRepsValue())));
     }
 
-    private double userMultiplier(Integer maxPullUps) {
-        if (maxPullUps == null) {
-            return 1;
+    private int boundedCount(BigDecimal count) {
+        return count.max(BigDecimal.valueOf(Integer.MIN_VALUE)).min(BigDecimal.valueOf(Integer.MAX_VALUE)).intValueExact();
+    }
+
+    private BigDecimal userMultiplier(String selectionGroup, Integer maxPullUps, Integer maxPushUps) {
+        if (maxPullUps == null && maxPushUps == null) {
+            return BigDecimal.ONE;
         }
-        return Math.max(MIN_USER_MULTIPLIER, (double) maxPullUps / BASELINE_PULL_UPS);
+        BigDecimal pull = maxPullUps == null ? BigDecimal.ZERO : BigDecimal.valueOf(maxPullUps).divide(BASELINE_PULL_UPS);
+        BigDecimal push = maxPushUps == null ? BigDecimal.ZERO : BigDecimal.valueOf(maxPushUps).divide(BASELINE_PUSH_UPS);
+        if (maxPushUps == null || (Exercise.PULL_UPS_GROUP.equals(selectionGroup) && maxPullUps != null)) {
+            return pull.max(MIN_USER_MULTIPLIER);
+        }
+        if (maxPullUps == null || Exercise.PUSH_UPS_GROUP.equals(selectionGroup)) {
+            return push.max(MIN_USER_MULTIPLIER);
+        }
+        return pull.add(push).divide(BigDecimal.TWO).max(MIN_USER_MULTIPLIER);
     }
 }

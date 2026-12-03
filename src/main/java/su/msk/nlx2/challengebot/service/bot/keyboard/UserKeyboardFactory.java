@@ -16,6 +16,7 @@ public class UserKeyboardFactory {
 
     public static final String USER_MENU_OPEN_MAIN_CALLBACK = "user_menu:open_main";
     public static final String USER_MENU_SET_MAX_PULL_UPS_CALLBACK = "user_menu:set_max_pull_ups";
+    public static final String USER_MENU_SET_MAX_PUSH_UPS_CALLBACK = "user_menu:set_max_push_ups";
     public static final String USER_MENU_ADD_REMINDER_CALLBACK = "user_menu:add_reminder";
     public static final String USER_MENU_SHOW_REMINDERS_CALLBACK = "user_menu:show_reminders";
     public static final String USER_MENU_CHANGE_LANGUAGE_CALLBACK = "user_menu:change_language";
@@ -33,12 +34,16 @@ public class UserKeyboardFactory {
                 .addRow(
                         new InlineKeyboardButton(botMessages.text(locale, "menu.user.max_pull_ups"))
                                 .callbackData(USER_MENU_SET_MAX_PULL_UPS_CALLBACK),
-                        new InlineKeyboardButton(botMessages.text(locale, "menu.user.add_reminder"))
-                                .callbackData(USER_MENU_ADD_REMINDER_CALLBACK)
+                        new InlineKeyboardButton(botMessages.text(locale, "menu.user.max_push_ups"))
+                                .callbackData(USER_MENU_SET_MAX_PUSH_UPS_CALLBACK)
                 )
                 .addRow(
+                        new InlineKeyboardButton(botMessages.text(locale, "menu.user.add_reminder"))
+                                .callbackData(USER_MENU_ADD_REMINDER_CALLBACK),
                         new InlineKeyboardButton(botMessages.text(locale, "menu.user.show_reminders"))
-                                .callbackData(USER_MENU_SHOW_REMINDERS_CALLBACK),
+                                .callbackData(USER_MENU_SHOW_REMINDERS_CALLBACK)
+                )
+                .addRow(
                         new InlineKeyboardButton(botMessages.text(locale, "menu.user.change_language"))
                                 .callbackData(USER_MENU_CHANGE_LANGUAGE_CALLBACK)
                 );

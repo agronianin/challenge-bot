@@ -10,6 +10,7 @@ public record AdminChallengeView(
         String postTime,
         String timezone,
         int daysTotal,
+        int difficulty,
         ProgramStatus status
 ) {
 }

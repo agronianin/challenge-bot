@@ -2,7 +2,6 @@ package su.msk.nlx2.challengebot.service.bot.message.admin;
 
 import su.msk.nlx2.challengebot.service.bot.message.MessageHandler;
 import su.msk.nlx2.challengebot.service.bot.message.MessageHandlerContext;
-import su.msk.nlx2.challengebot.service.bot.message.MessageParsingUtils;
 
 import java.time.ZoneId;
 import lombok.RequiredArgsConstructor;
@@ -41,11 +40,11 @@ public class AdminAwaitTimezoneMessageHandler extends MessageHandler {
         }
         ConversationSession session = conversationService.find(context.tgUserId()).orElseThrow();
         session.setTimezone(context.text());
-        session.setStep(ConversationStep.CREATE_CHALLENGE_AWAIT_EXERCISES_PER_DAY);
+        session.setStep(ConversationStep.CREATE_CHALLENGE_AWAIT_DIFFICULTY);
         messageSender.sendText(
                 context.privateChatId(),
-                botMessages.text(context.locale(), "challenge.create.ask_exercises_per_day"),
-                adminKeyboardFactory.cancelOnly(context.locale())
+                botMessages.text(context.locale(), "challenge.create.ask_difficulty"),
+                adminKeyboardFactory.difficultyKeyboard(context.locale())
         );
     }
 }

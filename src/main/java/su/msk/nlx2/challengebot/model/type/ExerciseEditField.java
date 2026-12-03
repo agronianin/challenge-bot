@@ -11,6 +11,7 @@ import su.msk.nlx2.challengebot.model.Exercise;
 public enum ExerciseEditField {
     NAME("name", Exercise::getName),
     COMMENT("comment", Exercise::getComment),
+    DIFFICULTY("difficulty", Exercise::getDifficulty),
     BASE("base_reps", Exercise::getBaseReps),
     FIXED("static_reps", Exercise::getStaticRepsValue),
     MODE("is_static_reps", Exercise::getStaticReps),

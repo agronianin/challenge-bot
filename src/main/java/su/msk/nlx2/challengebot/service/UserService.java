@@ -57,6 +57,13 @@ public class UserService {
         return user;
     }
 
+    public TgUser setMaxPushUps(Long tgId, int maxPushUps) {
+        TgUser user = getRequiredByTgId(tgId);
+        user.setMaxPushUps(maxPushUps);
+        userRepository.updateMaxPushUps(user);
+        return user;
+    }
+
     public TgUser setLocale(Long tgId, String localeCode) {
         TgUser user = getRequiredByTgId(tgId);
         user.setLocaleCode(localeCode);

@@ -125,6 +125,7 @@ class ExerciseCatalogBrowserTest {
         exercise.setComment("Keep your hands & feet steady.");
         exercise.setSelectionGroup("2");
         exercise.setBaseReps(10);
+        exercise.setDifficulty(4);
         exercise.setStaticReps(true);
         exercise.setStaticRepsValue(15);
         exercise.setRepsUnit(RepsUnit.SEC);
@@ -141,7 +142,7 @@ class ExerciseCatalogBrowserTest {
         sent.verify(sender).sendText(eq(CHAT_ID), text.capture(), keys.capture());
         assertThat(text.getValue()).contains(
                 "One &lt; two", "Types: Mobility", "Base load: 10", "Calculation mode: Fixed", "Fixed total load: 15", "Load unit: Seconds",
-                "Enabled: Yes", "Selection group: 2", "Keep your hands &amp; feet steady."
+                "Enabled: Yes", "Selection group: 2", "Difficulty: 4/5", "Keep your hands &amp; feet steady."
         ).doesNotContain("./videos/example.mp4", "fixture-file-id");
         assertThat(buttonLabels((InlineKeyboardMarkup) keys.getValue())).containsExactly("Back to list");
 
@@ -216,6 +217,7 @@ class ExerciseCatalogBrowserTest {
         exercise.setId(id);
         exercise.setName(name);
         exercise.setBaseReps(10);
+        exercise.setDifficulty(4);
         exercise.setEnabled(enabled);
         exercise.getTypes().add(type);
         return exercise;

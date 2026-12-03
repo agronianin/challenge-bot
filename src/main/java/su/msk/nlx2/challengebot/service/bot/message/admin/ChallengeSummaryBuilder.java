@@ -3,6 +3,7 @@ package su.msk.nlx2.challengebot.service.bot.message.admin;
 import java.util.Locale;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+import su.msk.nlx2.challengebot.model.Program;
 import su.msk.nlx2.challengebot.model.message.ConversationSession;
 import su.msk.nlx2.challengebot.service.BotMessages;
 
@@ -20,9 +21,10 @@ public class ChallengeSummaryBuilder {
                 session.getDaysTotal(),
                 session.getPostTime(),
                 session.getTimezone(),
-                session.getExercisesPerDay(),
+                Program.DEFAULT_EXERCISES_PER_DAY,
                 session.getTypesPerDay(),
-                session.getRestDayFrequency()
+                session.getRestDayFrequency(),
+                session.getDifficulty()
         );
     }
 }

@@ -3,8 +3,10 @@ package su.msk.nlx2.challengebot.repository;
 import java.util.List;
 import java.util.Optional;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
 import org.springframework.transaction.annotation.Transactional;
 import su.msk.nlx2.challengebot.model.Exercise;
+import su.msk.nlx2.challengebot.model.type.ExerciseEditField;
 
 @Mapper
 public interface ExerciseRepository {
@@ -13,6 +15,8 @@ public interface ExerciseRepository {
     Optional<Exercise> findById(Integer id);
 
     Optional<Exercise> findByName(String name);
+
+    Optional<Exercise> findBySelectionGroup(String group);
 
     @Transactional
     default Exercise save(Exercise exercise) {
@@ -32,7 +36,30 @@ public interface ExerciseRepository {
 
     void update(Exercise exercise);
 
-    void updateFileId(Exercise exercise);
+    int updateFileId(@Param("exercise") Exercise exercise, @Param("fileId") String fileId);
+
+    default void cacheVideoFileId(Exercise exercise, String fileId) {
+        if (fileId != null && !fileId.equals(exercise.getFileId()) && updateFileId(exercise, fileId) == 1) {
+            exercise.setFileId(fileId);
+        }
+    }
+
+    int editField(
+            @Param("exerciseId") int exerciseId,
+            @Param("field") ExerciseEditField field,
+            @Param("expected") Object expected,
+            @Param("value") Object value
+    );
+
+    int editVideo(
+            @Param("exercise") Exercise exercise,
+            @Param("path") String path,
+            @Param("fileId") String fileId
+    );
+
+    int addType(@Param("exerciseId") int exerciseId, @Param("typeName") String typeName);
+
+    int removeType(@Param("exerciseId") int exerciseId, @Param("typeName") String typeName);
 
     void deleteTypeLinks(Integer exerciseId);
 

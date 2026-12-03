@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="su.msk.nlx2.challengebot.repository.ExercisePreferenceRepository">
+    <resultMap id="exercisePreference" type="su.msk.nlx2.challengebot.model.ExercisePreference">
+        <constructor>
+            <arg column="multiplier" javaType="java.math.BigDecimal"/>
+            <arg column="replacement_id" javaType="java.lang.Integer"/>
+            <arg column="needs_alternative" javaType="_boolean"/>
+            <arg column="assignment_id" javaType="java.lang.Integer"/>
+            <arg column="rated" javaType="_boolean"/>
+            <arg column="alternative_open" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+
+    <select id="find" resultMap="exercisePreference">
+        SELECT multiplier, replacement_id, needs_alternative, assignment_id, rated,
+            (alternative_open AND assignment_id IS NOT NULL) AS alternative_open
+        FROM exercise_preference
+        WHERE user_id = #{userId} AND exercise_id = #{exerciseId}
+    </select>
+
+    <insert id="issue">
+        INSERT INTO exercise_preference (user_id, exercise_id, assignment_id)
+        SELECT p.user_id, exercise.id, e.id
+        FROM day_exercise e
+        JOIN program_day d ON d.id = e.program_day_id
+        JOIN program_participant p ON p.program_id = d.program_id
+        JOIN exercise ON exercise.id = #{exerciseId}
+        WHERE e.id = #{assignmentId} AND p.user_id = #{userId} AND p.active = 1
+            AND NOT EXISTS (
+                SELECT 1 FROM day_exercise other
+                WHERE other.program_day_id = d.id AND other.id &lt;&gt; e.id AND other.exercise_id = exercise.id
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM exercise_preference pref JOIN day_exercise previous ON previous.id = pref.assignment_id
+                WHERE pref.user_id = p.user_id AND pref.exercise_id = exercise.id
+                    AND previous.program_day_id = d.id AND previous.id &lt;&gt; e.id
+            )
+        ON CONFLICT (user_id, exercise_id) DO UPDATE SET
+            assignment_id = excluded.assignment_id,
+            rated = CASE WHEN exercise_preference.assignment_id = excluded.assignment_id THEN exercise_preference.rated ELSE 0 END,
+            alternative_open = CASE
+                WHEN exercise_preference.assignment_id = excluded.assignment_id THEN exercise_preference.alternative_open ELSE 0
+            END
+    </insert>
+
+    <update id="retirePreviousAssignment">
+        UPDATE exercise_preference
+        SET assignment_id = NULL, alternative_open = 0
+        WHERE user_id = #{userId} AND exercise_id = #{exerciseId} AND assignment_id &lt;&gt; #{currentAssignmentId}
+    </update>
+
+    <update id="rate">
+        UPDATE exercise_preference
+        SET multiplier = min(100, max(0.000001, round(multiplier * #{factor}, 12))), rated = 1
+        WHERE user_id = #{userId} AND exercise_id = #{exerciseId} AND assignment_id = #{assignmentId} AND rated = 0
+    </update>
+
+    <update id="markUnavailable">
+        UPDATE exercise_preference
+        SET needs_alternative = 1, rated = 1, alternative_open = 1
+        WHERE user_id = #{userId} AND exercise_id = #{exerciseId} AND assignment_id = #{assignmentId} AND rated = 0
+    </update>
+
+    <update id="chooseReplacement">
+        UPDATE exercise_preference
+        SET replacement_id = coalesce(#{replacementId,jdbcType=INTEGER}, replacement_id), alternative_open = 0
+        WHERE user_id = #{userId} AND exercise_id = #{exerciseId} AND assignment_id = #{assignmentId} AND alternative_open = 1
+    </update>
+</mapper>

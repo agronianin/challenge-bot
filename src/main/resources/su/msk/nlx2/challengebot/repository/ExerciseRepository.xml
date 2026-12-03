@@ -4,12 +4,14 @@
     <resultMap id="exercise" type="su.msk.nlx2.challengebot.model.Exercise" autoMapping="false">
         <id property="id" column="id"/>
         <result property="name" column="name"/>
+        <result property="difficulty" column="difficulty"/>
         <result property="baseReps" column="base_reps"/>
         <result property="staticReps" column="is_static_reps"/>
         <result property="staticRepsValue" column="static_reps"/>
         <result property="repsUnit" column="reps_unit"/>
         <result property="enabled" column="enabled"/>
         <result property="selectionGroup" column="selection_group"/>
+        <result property="alternativeExerciseId" column="alternative_exercise_id"/>
         <result property="comment" column="comment"/>
         <result property="videoPath" column="video_path"/>
         <result property="fileId" column="file_id"/>
@@ -38,8 +40,15 @@
         WHERE e.name = #{name}
     </select>
 
+    <select id="findBySelectionGroup" resultMap="exercise">
+        <include refid="exerciseWithTypes"/>
+        WHERE e.id = (SELECT id FROM exercise WHERE selection_group = #{group} ORDER BY id LIMIT 1)
+    </select>
+
     <insert id="insert" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
-        INSERT INTO exercise (name, base_reps, is_static_reps, static_reps, reps_unit, enabled, selection_group, comment, video_path, file_id)
+        INSERT INTO exercise (
+            name, base_reps, is_static_reps, static_reps, reps_unit, enabled, selection_group, comment, video_path, file_id, difficulty
+        )
         VALUES (
             #{name},
             #{baseReps},
@@ -50,13 +59,15 @@
             #{selectionGroup},
             #{comment},
             #{videoPath},
-            #{fileId}
+            #{fileId},
+            #{difficulty}
         )
     </insert>
 
     <update id="update">
         UPDATE exercise
         SET name = #{name},
+            difficulty = #{difficulty},
             base_reps = #{baseReps},
             is_static_reps = #{staticReps},
             static_reps = #{staticRepsValue},
@@ -64,15 +75,46 @@
             enabled = #{enabled},
             selection_group = #{selectionGroup},
             comment = #{comment},
-            video_path = #{videoPath},
-            file_id = #{fileId}
+            file_id = CASE WHEN video_path IS #{videoPath} THEN file_id ELSE NULL END,
+            video_path = #{videoPath}
         WHERE id = #{id}
     </update>
 
     <update id="updateFileId">
         UPDATE exercise SET file_id = #{fileId}
-        WHERE id = #{id}
+        WHERE id = #{exercise.id}
+            AND video_path IS #{exercise.videoPath}
+            AND file_id IS #{exercise.fileId}
     </update>
+
+    <update id="editField">
+        UPDATE exercise SET ${field.column} = #{value}
+        WHERE id = #{exerciseId} AND ${field.column} IS #{expected}
+        <if test="field.column == 'name'">
+            AND NOT EXISTS (SELECT 1 FROM exercise WHERE name = #{value} AND id != #{exerciseId})
+        </if>
+    </update>
+
+    <update id="editVideo">
+        UPDATE exercise SET video_path = #{path}, file_id = #{fileId}
+        WHERE id = #{exercise.id}
+            AND video_path IS #{exercise.videoPath}
+            AND file_id IS #{exercise.fileId}
+    </update>
+
+    <insert id="addType">
+        INSERT INTO exercise_type_link (exercise_id, type_name)
+        SELECT #{exerciseId}, #{typeName}
+        WHERE EXISTS (SELECT 1 FROM exercise WHERE id = #{exerciseId})
+            AND EXISTS (SELECT 1 FROM exercise_type WHERE name = #{typeName})
+        ON CONFLICT(exercise_id, type_name) DO NOTHING
+    </insert>
+
+    <delete id="removeType">
+        DELETE FROM exercise_type_link
+        WHERE exercise_id = #{exerciseId} AND type_name = #{typeName}
+            AND (SELECT COUNT(*) FROM exercise_type_link WHERE exercise_id = #{exerciseId}) > 1
+    </delete>
 
     <delete id="deleteTypeLinks">
         DELETE FROM exercise_type_link

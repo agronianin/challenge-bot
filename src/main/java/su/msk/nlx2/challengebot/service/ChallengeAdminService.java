@@ -3,6 +3,7 @@ package su.msk.nlx2.challengebot.service;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import su.msk.nlx2.challengebot.model.bot.AdminChallengeView;
 import su.msk.nlx2.challengebot.model.message.ConversationSession;
@@ -14,6 +15,7 @@ import su.msk.nlx2.challengebot.model.type.ProgramStatus;
 import su.msk.nlx2.challengebot.repository.ChatRepository;
 import su.msk.nlx2.challengebot.repository.CompletionRepository;
 import su.msk.nlx2.challengebot.repository.DayExerciseRepository;
+import su.msk.nlx2.challengebot.repository.ExerciseRepository;
 import su.msk.nlx2.challengebot.repository.ProgramParticipantRepository;
 import su.msk.nlx2.challengebot.repository.ProgramDayRepository;
 import su.msk.nlx2.challengebot.repository.ProgramDayMessageRepository;
@@ -33,6 +35,8 @@ public class ChallengeAdminService {
     private final CompletionRepository completionRepository;
     private final ProgramParticipantRepository programParticipantRepository;
     private final ProgramDayMessageRepository programDayMessageRepository;
+    private final ExerciseRepository exerciseRepository;
+    private final ExerciseSelector exerciseSelector;
 
     public boolean hasActiveOrScheduledProgram(Long tgChatId) {
         return programRepository.existsByChat_TgChatIdAndStatusIn(tgChatId, List.of(ProgramStatus.ACTIVE, ProgramStatus.SCHEDULED));
@@ -48,26 +52,31 @@ public class ChallengeAdminService {
                         program.getPostTime(),
                         program.getTimezone(),
                         program.getDaysTotal(),
+                        program.getDifficulty(),
                         program.getStatus()
                 ))
                 .toList();
     }
 
     @Transactional
-    public Program createProgram(ConversationSession session) {
+    public Optional<Program> createProgram(ConversationSession session) {
+        Program program = new Program();
+        program.setRestDayFrequency(session.getRestDayFrequency());
+        int trainingDays = program.trainingDayIndex(session.getDaysTotal());
+        if (!exerciseSelector.canSelectDailyExercises(exerciseRepository.findAll(), trainingDays)) {
+            return Optional.empty();
+        }
         Chat chat = chatRepository.findByTgChatId(session.getChatTgId())
                 .map(existing -> updateChat(existing, session))
                 .orElseGet(() -> createChat(session));
 
-        Program program = new Program();
         program.setChat(chat);
         program.setDaysTotal(session.getDaysTotal());
         program.setStartDate(session.getStartDate());
         program.setPostTime(session.getPostTime());
         program.setTimezone(session.getTimezone());
-        program.setExercisesPerDay(session.getExercisesPerDay());
+        program.setDifficulty(session.getDifficulty());
         program.setTypesPerDay(session.getTypesPerDay());
-        program.setRestDayFrequency(session.getRestDayFrequency());
         program.setStatus(session.getStartDate().isAfter(LocalDate.now()) ? ProgramStatus.SCHEDULED : ProgramStatus.ACTIVE);
         Program savedProgram = programRepository.save(program);
 
@@ -82,7 +91,7 @@ public class ChallengeAdminService {
         }
         programDayRepository.saveAll(days);
 
-        return savedProgram;
+        return Optional.of(savedProgram);
     }
 
     @Transactional

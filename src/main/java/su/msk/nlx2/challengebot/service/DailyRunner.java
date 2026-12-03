@@ -18,6 +18,7 @@ import su.msk.nlx2.challengebot.model.Program;
 import su.msk.nlx2.challengebot.model.ProgramDay;
 import su.msk.nlx2.challengebot.model.ProgramDayMessage;
 import su.msk.nlx2.challengebot.model.TgUser;
+import su.msk.nlx2.challengebot.model.bot.PersonalExercise;
 import su.msk.nlx2.challengebot.model.bot.SentMessageInfo;
 import su.msk.nlx2.challengebot.model.type.ProgramActionResult;
 import su.msk.nlx2.challengebot.model.type.ProgramStatus;
@@ -28,6 +29,7 @@ import su.msk.nlx2.challengebot.repository.ProgramDayMessageRepository;
 import su.msk.nlx2.challengebot.repository.ProgramParticipantRepository;
 import su.msk.nlx2.challengebot.repository.ProgramRepository;
 import su.msk.nlx2.challengebot.service.bot.MessageSender;
+import su.msk.nlx2.challengebot.service.bot.PersonalExerciseSender;
 import su.msk.nlx2.challengebot.service.bot.keyboard.ChallengeKeyboardFactory;
 
 @Service
@@ -47,6 +49,8 @@ public class DailyRunner {
     private final ProgramDayMessageRepository programDayMessageRepository;
     private final ExerciseSelector exerciseSelector;
     private final RepsCalculator repsCalculator;
+    private final ExerciseFeedbackService exerciseFeedbackService;
+    private final PersonalExerciseSender personalExerciseSender;
     private final MessageSender messageSender;
     private final BotMessages botMessages;
     private final BotProperties botProperties;
@@ -77,7 +81,7 @@ public class DailyRunner {
         if (day == null) {
             return false;
         }
-        if (isRestDay(day)) {
+        if (day.isRestDay()) {
             sendPersonalRestDay(day, user, locale);
             return true;
         }
@@ -94,12 +98,17 @@ public class DailyRunner {
         if (day == null) {
             return ProgramActionResult.NO_CHANGES;
         }
-        deleteGroupMessages(day);
-        if (isRestDay(day)) {
+        if (day.isRestDay()) {
+            deleteGroupMessages(day);
             sendGroupRestDay(day);
             return ProgramActionResult.SUCCESS;
         }
-        sendGroupDay(day, getOrCreateDayExercises(day));
+        List<DayExercise> dayExercises = dayExerciseRepository.findByProgramDay_IdOrderById(day.getId());
+        if (dayExercises.isEmpty()) {
+            return ProgramActionResult.NO_CHANGES;
+        }
+        deleteGroupMessages(day);
+        sendGroupDay(day, dayExercises);
         return ProgramActionResult.SUCCESS;
     }
 
@@ -115,10 +124,10 @@ public class DailyRunner {
         if (day == null || !DAY_STATUS_PLANNED.equals(day.getStatus())) {
             return;
         }
-        boolean rest = isRestDay(day);
+        boolean rest = day.isRestDay();
         List<DayExercise> exercises = rest ? List.of() : transactions.execute(status -> getOrCreateDayExercises(day));
         if (!rest && exercises.isEmpty()) {
-            log.warn("No exercises selected for programId={}, dayId={}", program.getId(), day.getId());
+            log.warn("Catalog cannot supply the required daily exercises for programId={}, dayId={}", program.getId(), day.getId());
             return;
         }
         // После частичной отправки в Telegram могли остаться сообщения предыдущей попытки.
@@ -147,11 +156,6 @@ public class DailyRunner {
         }
     }
 
-    private boolean isRestDay(ProgramDay day) {
-        Integer frequency = day.getProgram().getRestDayFrequency();
-        return frequency != null && frequency > 0 && day.getDayIndex() % (frequency + 1) == 0;
-    }
-
     private List<DayExercise> getOrCreateDayExercises(ProgramDay day) {
         List<DayExercise> existingExercises = dayExerciseRepository.findByProgramDay_IdOrderById(day.getId());
         if (!existingExercises.isEmpty()) {
@@ -159,10 +163,8 @@ public class DailyRunner {
         }
         List<Exercise> selectedExercises = exerciseSelector.selectDailyExercises(
                 exerciseRepository.findAll(),
-                day.getProgram().getTypesPerDay(),
-                day.getProgram().getExercisesPerDay(),
-                dayExerciseRepository.previousDayTypes(day.getProgram().getId(), day.getDayIndex()),
-                dayExerciseRepository.previousExerciseIds(day.getProgram().getId(), day.getDayIndex())
+                day,
+                dayExerciseRepository.findPriorExercises(day.getProgram().getId(), day.getDayIndex())
         );
         List<DayExercise> dayExercises = selectedExercises.stream()
                 .map(exercise -> createDayExercise(day, exercise))
@@ -174,13 +176,7 @@ public class DailyRunner {
         DayExercise dayExercise = new DayExercise();
         dayExercise.setProgramDay(day);
         dayExercise.setExercise(exercise);
-        int reps = repsCalculator.calculateProgramReps(
-                exercise,
-                day.getDayIndex(),
-                botProperties.getRepsGrowthPercent(),
-                botProperties.getRepsRoundMode()
-        );
-        dayExercise.setReps(reps);
+        dayExercise.setReps(repsCalculator.calculateProgramReps(exercise));
         return dayExercise;
     }
 
@@ -192,10 +188,7 @@ public class DailyRunner {
             Exercise exercise = dayExercise.getExercise();
             SentMessageInfo sentMessage = messageSender.sendVideo(chatId, exercise, groupExerciseCaption(exercise, locale));
             saveGroupMessage(day, sentMessage);
-            if (sentMessage.fileId() != null && !sentMessage.fileId().equals(exercise.getFileId())) {
-                exercise.setFileId(sentMessage.fileId());
-                exerciseRepository.updateFileId(exercise);
-            }
+            exerciseRepository.cacheVideoFileId(exercise, sentMessage.fileId());
         }
         saveGroupMessage(day, messageSender.sendTextWithResult(
                 chatId,
@@ -222,7 +215,12 @@ public class DailyRunner {
                 challengeKeyboardFactory.completeDayKeyboard(locale, day.getId())
         );
         for (DayExercise dayExercise : dayExercises) {
-            messageSender.sendVideo(user.getTgId(), dayExercise.getExercise(), personalExerciseCaption(dayExercise, user, locale));
+            PersonalExercise personalExercise = exerciseFeedbackService.issue(dayExercise, user);
+            if (personalExercise != null) {
+                personalExerciseSender.send(dayExercise.getId(), personalExercise, user, locale);
+            } else {
+                personalExerciseSender.sendSkipped(dayExercise.getExercise(), user, locale);
+            }
         }
     }
 
@@ -259,22 +257,6 @@ public class DailyRunner {
                 ? ""
                 : "\n" + escapeHtml(exercise.getComment());
         return botMessages.text(locale, "challenge.daily.group.exercise_caption", escapeHtml(exercise.getName()), comment);
-    }
-
-    private String personalExerciseCaption(DayExercise dayExercise, TgUser user, Locale locale) {
-        int reps = repsCalculator.calculatePersonalReps(dayExercise, user, botProperties.getRepsGrowthPercent(), botProperties.getRepsRoundMode());
-        String repsUnit = botMessages.text(locale, "challenge.daily.reps_unit." + dayExercise.getExercise().getRepsUnit().name());
-        String comment = dayExercise.getExercise().getComment() == null || dayExercise.getExercise().getComment().isBlank()
-                ? ""
-                : "\n" + escapeHtml(dayExercise.getExercise().getComment());
-        return botMessages.text(
-                locale,
-                "challenge.daily.private.exercise_caption",
-                escapeHtml(dayExercise.getExercise().getName()),
-                reps,
-                repsUnit,
-                comment
-        );
     }
 
     private ZoneId resolveZoneId(Program program) {

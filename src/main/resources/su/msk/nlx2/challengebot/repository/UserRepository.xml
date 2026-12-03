@@ -7,6 +7,7 @@
         <result property="name" column="name"/>
         <result property="localeCode" column="locale"/>
         <result property="maxPullUps" column="max_pull_ups"/>
+        <result property="maxPushUps" column="max_push_ups"/>
         <result property="role" column="role"/>
     </resultMap>
 
@@ -21,13 +22,13 @@
     </select>
 
     <insert id="insert" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
-        INSERT INTO tg_user (tg_id, name, locale, max_pull_ups, role)
-        VALUES (#{tgId}, #{name}, #{localeCode}, #{maxPullUps}, #{role})
+        INSERT INTO tg_user (tg_id, name, locale, max_pull_ups, max_push_ups, role)
+        VALUES (#{tgId}, #{name}, #{localeCode}, #{maxPullUps}, #{maxPushUps}, #{role})
     </insert>
 
     <update id="update">
         UPDATE tg_user
-        SET tg_id = #{tgId}, name = #{name}, locale = #{localeCode}, max_pull_ups = #{maxPullUps}, role = #{role}
+        SET tg_id = #{tgId}, name = #{name}, locale = #{localeCode}, max_pull_ups = #{maxPullUps}, max_push_ups = #{maxPushUps}, role = #{role}
         WHERE id = #{id}
     </update>
 </mapper>

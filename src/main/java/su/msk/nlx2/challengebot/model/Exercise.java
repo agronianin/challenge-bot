@@ -11,11 +11,18 @@ import su.msk.nlx2.challengebot.model.type.RepsUnit;
 @Setter
 @NoArgsConstructor
 public class Exercise {
+    public static final String PULL_UPS_GROUP = "1";
+    public static final String PUSH_UPS_GROUP = "2";
+    public static final String PULL_UPS_ALTERNATIVE_GROUP = "feedback_pull_up";
+    public static final String PUSH_UPS_ALTERNATIVE_GROUP = "feedback_push_up";
+
     private Integer id;
 
     private String name;
 
     private Set<ExerciseType> types = new HashSet<>();
+
+    private int difficulty = 3;
 
     private Integer baseReps;
 
@@ -29,9 +36,19 @@ public class Exercise {
 
     private String selectionGroup;
 
+    private Integer alternativeExerciseId;
+
     private String comment;
 
     private String videoPath;
 
     private String fileId;
+
+    public String normalizedSelectionGroup() {
+        return selectionGroup == null || selectionGroup.isBlank() ? null : selectionGroup.trim();
+    }
+
+    public static boolean isBuiltInAlternativeGroup(String group) {
+        return PULL_UPS_ALTERNATIVE_GROUP.equals(group) || PUSH_UPS_ALTERNATIVE_GROUP.equals(group);
+    }
 }

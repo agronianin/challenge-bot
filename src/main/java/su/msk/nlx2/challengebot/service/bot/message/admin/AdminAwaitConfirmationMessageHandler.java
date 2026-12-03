@@ -2,7 +2,6 @@ package su.msk.nlx2.challengebot.service.bot.message.admin;
 
 import su.msk.nlx2.challengebot.service.bot.message.MessageHandler;
 import su.msk.nlx2.challengebot.service.bot.message.MessageHandlerContext;
-import su.msk.nlx2.challengebot.service.bot.message.MessageParsingUtils;
 
 import lombok.RequiredArgsConstructor;
 import su.msk.nlx2.challengebot.service.bot.conversation.ConversationService;
@@ -44,7 +43,15 @@ public class AdminAwaitConfirmationMessageHandler extends MessageHandler {
             return;
         }
         ConversationSession session = conversationService.find(context.tgUserId()).orElseThrow();
-        Program program = challengeAdminService.createProgram(session);
+        Program program = challengeAdminService.createProgram(session).orElse(null);
+        if (program == null) {
+            messageSender.sendText(
+                    context.privateChatId(),
+                    botMessages.text(context.locale(), "challenge.create.catalog_unavailable"),
+                    adminKeyboardFactory.challengeConfirmationKeyboard(context.locale())
+            );
+            return;
+        }
         conversationService.clear(context.tgUserId());
         messageSender.sendText(
                 session.getChatTgId(),

@@ -64,6 +64,10 @@ public class AdminKeyboardFactory {
         return new ReplyKeyboardMarkup(createChallengeLabel(locale), cancelLabel(locale)).resizeKeyboard(true).isPersistent(true);
     }
 
+    public ReplyKeyboardMarkup difficultyKeyboard(Locale locale) {
+        return new ReplyKeyboardMarkup("1", "2", "3", "4", "5").addRow(cancelLabel(locale)).resizeKeyboard(true).isPersistent(true);
+    }
+
     public ReplyKeyboardMarkup timezoneKeyboard(Locale locale) {
         return new ReplyKeyboardMarkup(TIMEZONE_ROW_1)
                 .addRow(TIMEZONE_ROW_2)

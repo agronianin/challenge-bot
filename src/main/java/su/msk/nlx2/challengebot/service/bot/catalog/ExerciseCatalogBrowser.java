@@ -1,0 +1,197 @@
+package su.msk.nlx2.challengebot.service.bot.catalog;
+
+import com.pengrad.telegrambot.model.request.InlineKeyboardMarkup;
+import java.nio.charset.StandardCharsets;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.UUID;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import su.msk.nlx2.challengebot.model.Exercise;
+import su.msk.nlx2.challengebot.model.ExerciseType;
+import su.msk.nlx2.challengebot.model.TgUser;
+import su.msk.nlx2.challengebot.model.bot.SentMessageInfo;
+import su.msk.nlx2.challengebot.model.type.RepsUnit;
+import su.msk.nlx2.challengebot.repository.ExerciseRepository;
+import su.msk.nlx2.challengebot.service.BotMessages;
+import su.msk.nlx2.challengebot.service.bot.MessageSender;
+import su.msk.nlx2.challengebot.service.bot.keyboard.ExerciseCatalogKeyboardFactory;
+
+@Service
+@RequiredArgsConstructor
+public class ExerciseCatalogBrowser {
+    private static final String ALL_TYPES = "all";
+    private static final int PAGE_SIZE = 8;
+    private static final int MESSAGE_SIZE = 3900;
+    private final ExerciseRepository exerciseRepository;
+    private final BotMessages botMessages;
+    private final MessageSender messageSender;
+    private final ExerciseCatalogKeyboardFactory keyboardFactory;
+
+    public void showTypes(long chatId, TgUser user, int requestedPage) {
+        showTypes(chatId, user.getLocale(), typeNames(visibleExercises(user)), requestedPage);
+    }
+
+    private void showTypes(long chatId, Locale locale, List<String> names, int requestedPage) {
+        int lastPage = lastPage(names.size());
+        int page = page(requestedPage, lastPage);
+        List<String> namesOnPage = onPage(names, page);
+        List<String> ids = namesOnPage.stream().map(ExerciseCatalogBrowser::typeId).toList();
+        String text = botMessages.text(locale, "catalog.choose_type", page + 1, lastPage + 1);
+        messageSender.sendText(chatId, text, keyboardFactory.types(locale, namesOnPage, ids, page, lastPage));
+    }
+
+    public void showList(long chatId, TgUser user, String type, int requestedPage) {
+        List<Exercise> visible = visibleExercises(user);
+        Locale locale = user.getLocale();
+        String typeName = null;
+        if (!ALL_TYPES.equals(type)) {
+            List<String> availableTypes = typeNames(visible);
+            typeName = availableTypes.stream().filter(name -> typeId(name).equals(type)).findFirst().orElse(null);
+            if (typeName == null) {
+                showTypes(chatId, locale, availableTypes, 0);
+                return;
+            }
+        }
+        String selectedType = typeName;
+        List<Exercise> filtered = typeName == null
+                ? visible
+                : visible.stream().filter(exercise -> exercise.getTypes().stream().anyMatch(value -> value.getName().equals(selectedType))).toList();
+        int lastPage = lastPage(filtered.size());
+        int page = page(requestedPage, lastPage);
+        String title = typeName == null ? botMessages.text(locale, "catalog.all") : escape(typeName);
+        String text = botMessages.text(locale, "catalog.list", title, page + 1, lastPage + 1);
+        if (filtered.isEmpty()) {
+            text += "\n" + botMessages.text(locale, "catalog.empty");
+        }
+        messageSender.sendText(chatId, text, keyboardFactory.exercises(locale, onPage(filtered, page), type, page, lastPage));
+    }
+
+    public void showCard(long chatId, TgUser user, int exerciseId) {
+        showCard(chatId, user, exerciseId, ALL_TYPES, 0);
+    }
+
+    public void showCard(long chatId, TgUser user, int exerciseId, String type, int page) {
+        Exercise exercise = exerciseRepository.findById(exerciseId).filter(value -> isVisible(value, user)).orElse(null);
+        Locale locale = user.getLocale();
+        if (exercise == null) {
+            messageSender.sendText(
+                    chatId,
+                    botMessages.text(locale, "catalog.not_found"),
+                    keyboardFactory.card(locale, false, exerciseId, type, page)
+            );
+            return;
+        }
+        boolean hasVideo = hasText(exercise.getFileId()) || hasText(exercise.getVideoPath());
+        String unavailable = botMessages.text(locale, "catalog.video_unavailable");
+        if (hasVideo) {
+            SentMessageInfo sent = messageSender.sendVideo(chatId, exercise, "", unavailable);
+            exerciseRepository.cacheVideoFileId(exercise, sent.fileId());
+        }
+        String text = cardText(exercise, locale, user.isAdmin());
+        if (!hasVideo) {
+            text += "\n" + unavailable;
+        }
+        sendCardText(chatId, text, keyboardFactory.card(locale, user.isAdmin(), exerciseId, type, page));
+    }
+
+    private String cardText(Exercise exercise, Locale locale, boolean admin) {
+        String unit = botMessages.text(locale, exercise.getRepsUnit() == RepsUnit.SEC ? "catalog.seconds" : "catalog.repetitions");
+        boolean fixed = Boolean.TRUE.equals(exercise.getStaticReps());
+        String mode = botMessages.text(locale, fixed ? "editor.fixed" : "editor.calculated");
+        String amountLabel = botMessages.text(locale, fixed ? "catalog.fixed_value" : "catalog.constant_addition");
+        String text = botMessages.text(
+                locale,
+                "catalog.card",
+                exercise.getName(),
+                valueOrDash(String.join(", ", typeNames(List.of(exercise)))),
+                exercise.getBaseReps(),
+                mode,
+                exercise.getStaticRepsValue(),
+                unit,
+                yesNo(locale, exercise.getEnabled()),
+                valueOrDash(exercise.getSelectionGroup()),
+                valueOrDash(exercise.getComment()),
+                amountLabel,
+                exercise.getDifficulty()
+        );
+        if (admin) {
+            text += "\n" + botMessages.text(
+                    locale,
+                    "catalog.admin_details",
+                    exercise.getId().toString(),
+                    valueOrDash(exercise.getVideoPath()),
+                    valueOrDash(exercise.getFileId()),
+                    valueOrDash(Objects.toString(exercise.getAlternativeExerciseId(), null))
+            );
+        }
+        return text;
+    }
+
+    private void sendCardText(long chatId, String text, InlineKeyboardMarkup keyboard) {
+        int start = 0;
+        while (text.length() - start > MESSAGE_SIZE) {
+            int end = start + MESSAGE_SIZE;
+            if (Character.isHighSurrogate(text.charAt(end - 1))) {
+                end--;
+            }
+            messageSender.sendText(chatId, escape(text.substring(start, end)));
+            start = end;
+        }
+        messageSender.sendText(chatId, escape(text.substring(start)), keyboard);
+    }
+
+    private List<Exercise> visibleExercises(TgUser user) {
+        return exerciseRepository.findAll().stream()
+                .filter(exercise -> isVisible(exercise, user))
+                .sorted(Comparator.comparing(Exercise::getName, String.CASE_INSENSITIVE_ORDER).thenComparing(Exercise::getId))
+                .toList();
+    }
+
+    private boolean isVisible(Exercise exercise, TgUser user) {
+        return user.isAdmin() || Boolean.TRUE.equals(exercise.getEnabled());
+    }
+
+    private List<String> typeNames(List<Exercise> exercises) {
+        return exercises.stream()
+                .flatMap(exercise -> exercise.getTypes().stream())
+                .map(ExerciseType::getName)
+                .distinct()
+                .sorted(String.CASE_INSENSITIVE_ORDER.thenComparing(Comparator.naturalOrder()))
+                .toList();
+    }
+
+    private static String typeId(String name) {
+        return UUID.nameUUIDFromBytes(name.getBytes(StandardCharsets.UTF_8)).toString().replace("-", "");
+    }
+
+    private int lastPage(int size) {
+        return Math.max(0, (size - 1) / PAGE_SIZE);
+    }
+
+    private int page(int requestedPage, int lastPage) {
+        return Math.clamp(requestedPage, 0, lastPage);
+    }
+
+    private <T> List<T> onPage(List<T> values, int page) {
+        return values.subList(page * PAGE_SIZE, Math.min(values.size(), (page + 1) * PAGE_SIZE));
+    }
+
+    private String yesNo(Locale locale, Boolean value) {
+        return botMessages.text(locale, Boolean.TRUE.equals(value) ? "catalog.yes" : "catalog.no");
+    }
+
+    private String valueOrDash(String value) {
+        return hasText(value) ? value : "—";
+    }
+
+    private boolean hasText(String value) {
+        return value != null && !value.isBlank();
+    }
+
+    static String escape(String text) {
+        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+    }
+}

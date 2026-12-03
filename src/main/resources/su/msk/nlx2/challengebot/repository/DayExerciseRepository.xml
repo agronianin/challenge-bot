@@ -16,19 +16,19 @@
         ORDER BY id
     </select>
 
-    <select id="previousExerciseIds" resultType="int">
-        SELECT DISTINCT e.exercise_id
+    <resultMap id="pastExercise" type="su.msk.nlx2.challengebot.model.PastExercise">
+        <constructor>
+            <arg column="day_index" javaType="_int"/>
+            <arg column="exercise_id" javaType="_int"/>
+        </constructor>
+    </resultMap>
+
+    <select id="findPriorExercises" resultMap="pastExercise">
+        SELECT d.day_index, e.exercise_id
         FROM program_day d
         JOIN day_exercise e ON e.program_day_id = d.id
         WHERE d.program_id = #{programId} AND d.day_index &lt; #{dayIndex}
-    </select>
-
-    <select id="previousDayTypes" resultType="string">
-        SELECT DISTINCT link.type_name
-        FROM program_day d
-        JOIN day_exercise e ON e.program_day_id = d.id
-        JOIN exercise_type_link link ON link.exercise_id = e.exercise_id
-        WHERE d.program_id = #{programId} AND d.day_index = #{dayIndex} - 1
+        ORDER BY d.day_index, e.id
     </select>
 
     <insert id="insert" useGeneratedKeys="true" keyProperty="id" keyColumn="id">

@@ -8,6 +8,7 @@
         <result property="postTime" column="post_time"/>
         <result property="timezone" column="timezone"/>
         <result property="status" column="status"/>
+        <result property="difficulty" column="difficulty"/>
         <result property="exercisesPerDay" column="exercises_per_day"/>
         <result property="typesPerDay" column="types_per_day"/>
         <result property="restDayFrequency" column="rest_day_frequency"/>
@@ -56,13 +57,15 @@
     </update>
 
     <insert id="insert" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
-        INSERT INTO program (days_total, start_date, post_time, timezone, status, exercises_per_day, types_per_day, rest_day_frequency, chat_tg_id)
+        INSERT INTO program (days_total, start_date, post_time, timezone, status, difficulty, exercises_per_day,
+                             types_per_day, rest_day_frequency, chat_tg_id)
         VALUES (
             #{daysTotal},
             #{startDate,typeHandler=su.msk.nlx2.challengebot.repository.type.SqliteTemporalTypeHandler$Date},
             #{postTime},
             #{timezone},
             #{status},
+            #{difficulty},
             #{exercisesPerDay},
             #{typesPerDay},
             #{restDayFrequency},
@@ -77,6 +80,7 @@
             post_time = #{postTime},
             timezone = #{timezone},
             status = #{status},
+            difficulty = #{difficulty},
             exercises_per_day = #{exercisesPerDay},
             types_per_day = #{typesPerDay},
             rest_day_frequency = #{restDayFrequency},

@@ -28,10 +28,7 @@ public class ChallengeParticipationService {
     @Transactional
     public ChallengeJoinResult join(TgUser user, Integer programId) {
         TgUser managedUser = userRepository.findById(user.getId()).orElse(null);
-        if (managedUser == null) {
-            return new ChallengeJoinResult(ChallengeJoinStatus.SETUP_REQUIRED, programId);
-        }
-        if (user.getMaxPullUps() == null) {
+        if (managedUser == null || !managedUser.hasTrainingMaxima()) {
             return new ChallengeJoinResult(ChallengeJoinStatus.SETUP_REQUIRED, programId);
         }
         Program program = programRepository.findById(programId).orElse(null);

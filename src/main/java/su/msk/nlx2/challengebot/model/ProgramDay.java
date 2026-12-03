@@ -18,4 +18,8 @@ public class ProgramDay {
     private LocalDate date;
 
     private String status = "planned";
+
+    public boolean isRestDay() {
+        return program.trainingDayIndex(dayIndex) == program.trainingDayIndex(dayIndex - 1);
+    }
 }

@@ -2,6 +2,7 @@ package su.msk.nlx2.challengebot.service.bot.update;
 
 import com.pengrad.telegrambot.model.Message;
 import com.pengrad.telegrambot.model.request.Keyboard;
+import com.pengrad.telegrambot.model.request.ReplyKeyboardRemove;
 import java.util.List;
 import java.util.Locale;
 import lombok.RequiredArgsConstructor;
@@ -15,6 +16,7 @@ import su.msk.nlx2.challengebot.service.BotMessages;
 import su.msk.nlx2.challengebot.service.ChallengeAdminService;
 import su.msk.nlx2.challengebot.service.ChallengeParticipationService;
 import su.msk.nlx2.challengebot.service.UserReminderService;
+import su.msk.nlx2.challengebot.service.bot.FirstAdminInvite;
 import su.msk.nlx2.challengebot.service.bot.MessageSender;
 import su.msk.nlx2.challengebot.service.bot.context.BotRequestContextResolver;
 import su.msk.nlx2.challengebot.service.bot.conversation.ConversationService;
@@ -22,11 +24,14 @@ import su.msk.nlx2.challengebot.service.bot.keyboard.AdminKeyboardFactory;
 import su.msk.nlx2.challengebot.service.bot.keyboard.UserKeyboardFactory;
 import su.msk.nlx2.challengebot.service.bot.message.MessageHandlerContext;
 import su.msk.nlx2.challengebot.service.bot.message.MessageHandlerProvider;
+import su.msk.nlx2.challengebot.service.bot.message.user.UserAwaitMaxPullUpsMessageHandler;
+import su.msk.nlx2.challengebot.service.bot.message.user.UserAwaitMaxPushUpsMessageHandler;
 
 @Service
 @RequiredArgsConstructor
 public class PrivateChatUpdateHandler {
     private final MessageSender messageSender;
+    private final FirstAdminInvite firstAdminInvite;
     private final BotMessages botMessages;
     private final UserReminderService userReminderService;
     private final UserKeyboardFactory userKeyboardFactory;
@@ -36,6 +41,8 @@ public class PrivateChatUpdateHandler {
     private final ChallengeParticipationService challengeParticipationService;
     private final MessageHandlerProvider messageHandlerProvider;
     private final BotRequestContextResolver botRequestContextResolver;
+    private final UserAwaitMaxPullUpsMessageHandler pullUpsHandler;
+    private final UserAwaitMaxPushUpsMessageHandler pushUpsHandler;
 
     public void handle(Message message, TgUser user) {
         long privateChatId = message.chat().id();
@@ -44,20 +51,28 @@ public class PrivateChatUpdateHandler {
             handleCancel(privateChatId, user);
             return;
         }
+        boolean setup = FirstAdminInvite.isCommand(message.text());
+        if (setup) {
+            String key = firstAdminInvite.claim(message, user) ? "admin.invite.claimed" : "admin.invite.unavailable";
+            messageSender.sendText(privateChatId, botMessages.text(user.getLocale(), key));
+        }
+        if (setup || "/start".equals(message.text())) {
+            conversationService.clear(user.getTgId());
+            session = null;
+        }
         if (session != null) {
             handleConversationMessage(message, user, session);
             return;
         }
         if (user.getMaxPullUps() == null) {
-            requestMaxPullUps(privateChatId, user.getTgId(), user.getLocale());
+            pullUpsHandler.start(privateChatId, user.getTgId(), user.getLocale(), true);
+            return;
+        }
+        if (user.getMaxPushUps() == null) {
+            startSetMaxPushUps(privateChatId, user);
             return;
         }
         if (message.text() == null) {
-            return;
-        }
-        String text = message.text().trim();
-        if (text.startsWith("/start")) {
-            showMainMenu(privateChatId, user);
             return;
         }
         showMainMenu(privateChatId, user);
@@ -78,11 +93,16 @@ public class PrivateChatUpdateHandler {
     }
 
     public void showMainMenu(long chatId, TgUser user) {
+        conversationService.clear(user.getTgId(), ConversationStep.EXERCISE_EDIT);
         messageSender.sendText(chatId, botMessages.text(user.getLocale(), "menu.main"), mainMenuKeyboard(user));
     }
 
     public void startSetMaxPullUps(long chatId, TgUser user) {
-        requestMaxPullUps(chatId, user.getTgId(), user.getLocale());
+        pullUpsHandler.start(chatId, user.getTgId(), user.getLocale(), false);
+    }
+
+    public void startSetMaxPushUps(long chatId, TgUser user) {
+        pushUpsHandler.start(chatId, user.getTgId(), user.getLocale());
     }
 
     public void startAddReminder(long chatId, TgUser user) {
@@ -147,6 +167,7 @@ public class PrivateChatUpdateHandler {
                     .append(botMessages.text(locale, "admin.challenge.item_start", challenge.startDate())).append('\n')
                     .append(botMessages.text(locale, "admin.challenge.item_post_time", challenge.postTime(), challenge.timezone())).append('\n')
                     .append(botMessages.text(locale, "admin.challenge.item_days_total", challenge.daysTotal())).append('\n')
+                    .append(botMessages.text(locale, "admin.challenge.item_difficulty", challenge.difficulty())).append('\n')
                     .append('\n');
         }
         return text.toString().trim();
@@ -154,11 +175,8 @@ public class PrivateChatUpdateHandler {
 
     private void handleCancel(long chatId, TgUser user) {
         conversationService.clear(user.getTgId());
-        if (user.getMaxPullUps() == null) {
-            requestMaxPullUps(chatId, user.getTgId(), user.getLocale());
-            return;
-        }
-        messageSender.sendText(chatId, botMessages.text(user.getLocale(), "common.action_cancelled"), mainMenuKeyboard(user));
+        Keyboard keyboard = user.hasTrainingMaxima() ? mainMenuKeyboard(user) : new ReplyKeyboardRemove();
+        messageSender.sendText(chatId, botMessages.text(user.getLocale(), "common.action_cancelled"), keyboard);
     }
 
     private void handleConversationMessage(Message message, TgUser user, ConversationSession session) {
@@ -173,11 +191,6 @@ public class PrivateChatUpdateHandler {
                 user.isActiveParticipant()
         );
         messageHandlerProvider.handle(session.getStep(), handlerContext);
-    }
-
-    private void requestMaxPullUps(long chatId, long tgUserId, Locale locale) {
-        conversationService.start(tgUserId, ConversationStep.AWAIT_MAX_PULL_UPS);
-        messageSender.sendText(chatId, botMessages.text(locale, "user.onboarding.max_pull_ups.ask"), adminKeyboardFactory.cancelOnly(locale));
     }
 
     private Keyboard mainMenuKeyboard(TgUser user) {

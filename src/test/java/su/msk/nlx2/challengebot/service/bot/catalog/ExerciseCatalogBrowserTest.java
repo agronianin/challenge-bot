@@ -1,0 +1,236 @@
+package su.msk.nlx2.challengebot.service.bot.catalog;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import com.pengrad.telegrambot.model.request.InlineKeyboardButton;
+import com.pengrad.telegrambot.model.request.InlineKeyboardMarkup;
+import com.pengrad.telegrambot.model.request.Keyboard;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
+import org.springframework.context.support.ResourceBundleMessageSource;
+import org.springframework.transaction.support.TransactionTemplate;
+import su.msk.nlx2.challengebot.config.LocalizationProperties;
+import su.msk.nlx2.challengebot.model.Exercise;
+import su.msk.nlx2.challengebot.model.ExerciseType;
+import su.msk.nlx2.challengebot.model.TgUser;
+import su.msk.nlx2.challengebot.model.bot.SentMessageInfo;
+import su.msk.nlx2.challengebot.model.type.ConversationStep;
+import su.msk.nlx2.challengebot.model.type.RepsUnit;
+import su.msk.nlx2.challengebot.model.type.UserRole;
+import su.msk.nlx2.challengebot.repository.ExerciseRepository;
+import su.msk.nlx2.challengebot.repository.ExerciseTypeRepository;
+import su.msk.nlx2.challengebot.service.BotMessages;
+import su.msk.nlx2.challengebot.service.ExerciseAlternativeService;
+import su.msk.nlx2.challengebot.service.bot.MessageSender;
+import su.msk.nlx2.challengebot.service.bot.callback.user.ExerciseCatalogActionHandler;
+import su.msk.nlx2.challengebot.service.bot.conversation.ConversationService;
+import su.msk.nlx2.challengebot.service.bot.keyboard.ExerciseCatalogKeyboardFactory;
+import su.msk.nlx2.challengebot.service.bot.keyboard.ExerciseEditorKeyboard;
+import su.msk.nlx2.challengebot.service.bot.keyboard.UserKeyboardFactory;
+
+// Проверяем каталог в личке через кнопки меню, фильтра, страниц и карточки.
+class ExerciseCatalogBrowserTest {
+    private static final long CHAT_ID = 101L;
+    private static final String TYPE = "Balance: равновесие & координация (длинное название для проверки лимита Telegram)";
+    private final ExerciseRepository repository = mock(ExerciseRepository.class);
+    private final MessageSender sender = mock(MessageSender.class);
+    private final BotMessages messages = messages();
+    private final ExerciseCatalogKeyboardFactory keyboards = new ExerciseCatalogKeyboardFactory(messages);
+    private final ExerciseCatalogBrowser browser = new ExerciseCatalogBrowser(repository, messages, sender, keyboards);
+    private final ConversationService conversations = new ConversationService();
+    private final ExerciseCatalogActionHandler handler = new ExerciseCatalogActionHandler(browser, conversations);
+
+    // Администратор открывает вторую страницу по типу и возвращается на неё через редактор и карточку.
+    @Test
+    void returnsToTheSameFilteredPage() {
+        TgUser user = user(UserRole.ADMIN);
+        ExerciseCatalogEditor editor = new ExerciseCatalogEditor(
+                repository,
+                mock(ExerciseTypeRepository.class),
+                mock(TransactionTemplate.class),
+                conversations,
+                sender,
+                messages,
+                new ExerciseEditorKeyboard(messages),
+                browser,
+                new ExerciseAlternativeService(repository)
+        );
+        List<Exercise> exercises = new ArrayList<>();
+        for (int id = 1; id <= 9; id++) {
+            exercises.add(exercise(id, "Balance 0" + id, TYPE, true));
+        }
+        Exercise last = exercises.getLast();
+        exercises.add(exercise(10, "Other type", "Mobility", true));
+        exercises.add(exercise(11, "Disabled", "Mobility", false));
+        when(repository.findAll()).thenReturn(exercises);
+        when(repository.findById(last.getId())).thenReturn(Optional.of(last));
+        InOrder sent = inOrder(sender);
+
+        InlineKeyboardMarkup mainMenu = new UserKeyboardFactory(messages).mainMenu(user.getLocale(), user.isAdmin(), false);
+        handler.handle(CHAT_ID, user, callback(mainMenu, "Exercise catalog"));
+        InlineKeyboardMarkup all = nextKeyboard(sent, "All exercises · page 1 of 2");
+        handler.handle(CHAT_ID, user, callback(all, "Filter by type"));
+        InlineKeyboardMarkup types = nextKeyboard(sent, "Choose an exercise type · page 1 of 1");
+        handler.handle(CHAT_ID, user, callback(types, TYPE));
+
+        String title = TYPE.replace("&", "&amp;");
+        InlineKeyboardMarkup first = nextKeyboard(sent, title + " · page 1 of 2");
+        handler.handle(CHAT_ID, user, callback(first, "Next ›"));
+        InlineKeyboardMarkup second = nextKeyboard(sent, title + " · page 2 of 2");
+        assertThat(buttonLabels(second)).contains("Balance 09").doesNotContain("Disabled", "Other type");
+        handler.handle(CHAT_ID, user, callback(second, "Balance 09"));
+        InlineKeyboardMarkup card = nextKeyboard(sent, null);
+        editor.handle(CHAT_ID, user, callback(card, "Edit"));
+        InlineKeyboardMarkup edit = nextKeyboard(sent, null);
+        editor.handle(CHAT_ID, user, callback(edit, "Calculation mode"));
+        InlineKeyboardMarkup mode = nextKeyboard(sent, "Calculation mode\nCurrent value: Calculated");
+        editor.handle(CHAT_ID, user, callback(mode, "Cancel"));
+        InlineKeyboardMarkup returned = nextKeyboard(sent, null);
+        editor.handle(CHAT_ID, user, callback(returned, "← Back to exercise"));
+        InlineKeyboardMarkup restored = nextKeyboard(sent, null);
+        handler.handle(CHAT_ID, user, callback(restored, "Back to list"));
+        assertThat(buttonLabels(nextKeyboard(sent, title + " · page 2 of 2"))).isEqualTo(buttonLabels(second));
+    }
+
+    // Старый фильтр по удалённому типу возвращает к выбору актуальных типов.
+    @Test
+    void offersTypesAgainWhenTheSelectedTypeDisappears() {
+        Exercise removed = exercise(13, "One", TYPE, true);
+        Exercise available = exercise(14, "Two", "Mobility", true);
+        when(repository.findAll()).thenReturn(List.of(removed, available), List.of(available));
+        InOrder sent = inOrder(sender);
+        TgUser user = user(UserRole.USER);
+
+        handler.handle(CHAT_ID, user, "xca:types:0");
+        InlineKeyboardMarkup original = nextKeyboard(sent, "Choose an exercise type · page 1 of 1");
+        handler.handle(CHAT_ID, user, callback(original, TYPE));
+        InlineKeyboardMarkup current = nextKeyboard(sent, "Choose an exercise type · page 1 of 1");
+        assertThat(buttonLabels(current)).contains("All exercises", "Mobility").doesNotContain(TYPE);
+    }
+
+    // Пользователь видит карточку и видео, администратор также получает путь, file_id и ID настроенной замены.
+    @Test
+    void videoDetailsAndEditingAreRestrictedToAdmins() {
+        Exercise exercise = exercise(13, "One < two", "Mobility", true);
+        exercise.setComment("Keep your hands & feet steady.");
+        exercise.setSelectionGroup("2");
+        exercise.setAlternativeExerciseId(8);
+        exercise.setBaseReps(10);
+        exercise.setDifficulty(4);
+        exercise.setStaticReps(true);
+        exercise.setStaticRepsValue(15);
+        exercise.setRepsUnit(RepsUnit.SEC);
+        exercise.setVideoPath("./videos/example.mp4");
+        exercise.setFileId("fixture-file-id");
+        when(sender.sendVideo(CHAT_ID, exercise, "", "Video is unavailable.")).thenReturn(new SentMessageInfo(25, "fixture-file-id"));
+        when(repository.findById(13)).thenReturn(Optional.of(exercise));
+        InOrder sent = inOrder(sender);
+
+        browser.showCard(CHAT_ID, user(UserRole.USER), 13);
+        sent.verify(sender).sendVideo(CHAT_ID, exercise, "", "Video is unavailable.");
+        ArgumentCaptor<String> text = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<Keyboard> keys = ArgumentCaptor.forClass(Keyboard.class);
+        sent.verify(sender).sendText(eq(CHAT_ID), text.capture(), keys.capture());
+        assertThat(text.getValue()).contains(
+                "One &lt; two", "Types: Mobility", "Base load: 10", "Calculation mode: Fixed", "Fixed standard load: 15", "Load unit: Seconds",
+                "Enabled: Yes", "Selection group: 2", "Difficulty: 4/5", "Keep your hands &amp; feet steady."
+        ).doesNotContain("./videos/example.mp4", "fixture-file-id", "Configured alternative ID:");
+        assertThat(buttonLabels((InlineKeyboardMarkup) keys.getValue())).containsExactly("Back to list");
+
+        exercise.setStaticReps(false);
+        browser.showCard(CHAT_ID, user(UserRole.ADMIN), 13);
+        sent.verify(sender).sendVideo(CHAT_ID, exercise, "", "Video is unavailable.");
+        sent.verify(sender).sendText(eq(CHAT_ID), text.capture(), keys.capture());
+        assertThat(text.getValue()).contains(
+                "Calculation mode: Calculated",
+                "Constant amount added to calculated load: 15",
+                "Exercise ID: 13",
+                "Video path: ./videos/example.mp4",
+                "Telegram file_id: fixture-file-id",
+                "Configured alternative ID: 8"
+        );
+        assertThat(callback((InlineKeyboardMarkup) keys.getValue(), "Edit")).isEqualTo("xed:open:13");
+    }
+
+    // Выключенное упражнение скрыто даже по прямой кнопке, а у администратора отмечено в списке.
+    @Test
+    void onlyAdminsCanOpenDisabledExercises() {
+        Exercise exercise = exercise(7, "Low squat", "Mobility", false);
+        when(repository.findAll()).thenReturn(List.of(exercise));
+        when(repository.findById(7)).thenReturn(Optional.of(exercise));
+        InOrder sent = inOrder(sender);
+
+        browser.showCard(CHAT_ID, user(UserRole.USER), 7);
+        InlineKeyboardMarkup unavailable = nextKeyboard(sent, "This exercise is unavailable.");
+        assertThat(buttonLabels(unavailable)).containsExactly("Back to list");
+
+        conversations.start(CHAT_ID, ConversationStep.EXERCISE_EDIT);
+        handler.handle(CHAT_ID, user(UserRole.ADMIN), ExerciseCatalogKeyboardFactory.OPEN);
+        assertThat(conversations.find(CHAT_ID)).isEmpty();
+        InlineKeyboardMarkup list = nextKeyboard(sent, "All exercises · page 1 of 1");
+        assertThat(buttonLabels(list)).contains("Low squat (disabled)");
+        handler.handle(CHAT_ID, user(UserRole.ADMIN), callback(list, "Low squat (disabled)"));
+        assertThat(callback(nextKeyboard(sent, null), "Edit")).isEqualTo("xed:open:7");
+    }
+
+    private InlineKeyboardMarkup nextKeyboard(InOrder sent, String expectedText) {
+        ArgumentCaptor<Keyboard> keys = ArgumentCaptor.forClass(Keyboard.class);
+        sent.verify(sender).sendText(eq(CHAT_ID), expectedText == null ? anyString() : eq(expectedText), keys.capture());
+        return (InlineKeyboardMarkup) keys.getValue();
+    }
+
+    private List<String> buttonLabels(InlineKeyboardMarkup keyboard) {
+        return Arrays.stream(keyboard.inlineKeyboard()).flatMap(Arrays::stream).map(InlineKeyboardButton::text).toList();
+    }
+
+    private String callback(InlineKeyboardMarkup keyboard, String text) {
+        String data = Arrays.stream(keyboard.inlineKeyboard())
+                .flatMap(Arrays::stream)
+                .filter(button -> text.equals(button.text()))
+                .map(InlineKeyboardButton::callbackData)
+                .findFirst()
+                .orElseThrow();
+        assertThat(data.getBytes(StandardCharsets.UTF_8)).hasSizeBetween(1, 64);
+        return data;
+    }
+
+    private TgUser user(UserRole role) {
+        TgUser user = new TgUser();
+        user.setRole(role);
+        user.setLocale(Locale.ENGLISH);
+        user.setTgId(CHAT_ID);
+        return user;
+    }
+
+    private Exercise exercise(int id, String name, String typeName, boolean enabled) {
+        ExerciseType type = new ExerciseType();
+        type.setName(typeName);
+        Exercise exercise = new Exercise();
+        exercise.setId(id);
+        exercise.setName(name);
+        exercise.setBaseReps(10);
+        exercise.setDifficulty(4);
+        exercise.setEnabled(enabled);
+        exercise.getTypes().add(type);
+        return exercise;
+    }
+
+    private BotMessages messages() {
+        ResourceBundleMessageSource source = new ResourceBundleMessageSource();
+        source.setBasename("messages/messages");
+        source.setDefaultEncoding(StandardCharsets.UTF_8.name());
+        return new BotMessages(source, new LocalizationProperties());
+    }
+}

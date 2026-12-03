@@ -1,14 +1,28 @@
 package su.msk.nlx2.challengebot.service;
 
+import com.google.gson.JsonArray;
+import com.pengrad.telegrambot.model.Message;
+import com.pengrad.telegrambot.model.Video;
+import com.pengrad.telegrambot.model.request.ForceReply;
+import com.pengrad.telegrambot.model.request.InlineKeyboardButton;
 import com.pengrad.telegrambot.model.request.InlineKeyboardMarkup;
 import com.pengrad.telegrambot.model.request.Keyboard;
+import com.pengrad.telegrambot.utility.BotUtils;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneOffset;
+import java.util.Base64;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -18,6 +32,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.ArgumentCaptor;
 import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
@@ -40,6 +55,7 @@ import su.msk.nlx2.challengebot.model.Chat;
 import su.msk.nlx2.challengebot.model.DayExercise;
 import su.msk.nlx2.challengebot.model.Exercise;
 import su.msk.nlx2.challengebot.model.ExerciseType;
+import su.msk.nlx2.challengebot.model.PastExercise;
 import su.msk.nlx2.challengebot.model.Program;
 import su.msk.nlx2.challengebot.model.ProgramDay;
 import su.msk.nlx2.challengebot.model.ProgramParticipant;
@@ -47,7 +63,14 @@ import su.msk.nlx2.challengebot.model.TgUser;
 import su.msk.nlx2.challengebot.model.UserReminder;
 import su.msk.nlx2.challengebot.model.bot.SentMessageInfo;
 import su.msk.nlx2.challengebot.model.csv.ExerciseCsvImportResult;
+import su.msk.nlx2.challengebot.model.message.ConversationSession;
+import su.msk.nlx2.challengebot.model.message.ExerciseEditState;
+import su.msk.nlx2.challengebot.model.type.ConversationStep;
+import su.msk.nlx2.challengebot.model.type.ExerciseEditField;
+import su.msk.nlx2.challengebot.model.type.ProgramActionResult;
 import su.msk.nlx2.challengebot.model.type.ProgramStatus;
+import su.msk.nlx2.challengebot.model.type.RepsUnit;
+import su.msk.nlx2.challengebot.model.type.UserRole;
 import su.msk.nlx2.challengebot.repository.ChatRepository;
 import su.msk.nlx2.challengebot.repository.CompletionRepository;
 import su.msk.nlx2.challengebot.repository.DayExerciseRepository;
@@ -58,8 +81,25 @@ import su.msk.nlx2.challengebot.repository.ProgramDayRepository;
 import su.msk.nlx2.challengebot.repository.ProgramParticipantRepository;
 import su.msk.nlx2.challengebot.repository.ProgramRepository;
 import su.msk.nlx2.challengebot.repository.UserRepository;
+import su.msk.nlx2.challengebot.service.bot.FirstAdminInvite;
 import su.msk.nlx2.challengebot.service.bot.MessageSender;
+import su.msk.nlx2.challengebot.service.bot.PersonalExerciseSender;
+import su.msk.nlx2.challengebot.service.bot.catalog.ExerciseCatalogBrowser;
+import su.msk.nlx2.challengebot.service.bot.catalog.ExerciseCatalogEditor;
+import su.msk.nlx2.challengebot.service.bot.conversation.ConversationService;
+import su.msk.nlx2.challengebot.service.bot.keyboard.AdminKeyboardFactory;
 import su.msk.nlx2.challengebot.service.bot.keyboard.ChallengeKeyboardFactory;
+import su.msk.nlx2.challengebot.service.bot.keyboard.ExerciseEditorKeyboard;
+import su.msk.nlx2.challengebot.service.bot.keyboard.ExerciseFeedbackKeyboard;
+import su.msk.nlx2.challengebot.service.bot.keyboard.UserKeyboardFactory;
+import su.msk.nlx2.challengebot.service.bot.message.MessageHandlerContext;
+import su.msk.nlx2.challengebot.service.bot.message.MessageHandlerProvider;
+import su.msk.nlx2.challengebot.service.bot.message.admin.AdminAwaitConfirmationMessageHandler;
+import su.msk.nlx2.challengebot.service.bot.message.admin.AdminAwaitDifficultyMessageHandler;
+import su.msk.nlx2.challengebot.service.bot.message.admin.AdminAwaitRestDayFrequencyMessageHandler;
+import su.msk.nlx2.challengebot.service.bot.message.admin.AdminAwaitTimezoneMessageHandler;
+import su.msk.nlx2.challengebot.service.bot.message.admin.AdminAwaitTypesPerDayMessageHandler;
+import su.msk.nlx2.challengebot.service.bot.message.admin.ChallengeSummaryBuilder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -68,9 +108,11 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 // Проверяет схему SQLite, связи MyBatis и публикацию задания на временной базе с подменой Telegram.
@@ -92,6 +134,12 @@ class SqliteChallengeIntegrationTest {
     private TransactionTemplate transactions;
     @Autowired
     private DailyRunner dailyRunner;
+    @Autowired
+    private ChallengeAdminService challengeAdmin;
+    @Autowired
+    private MessageHandlerProvider messageHandlers;
+    @Autowired
+    private ChallengeSummaryBuilder challengeSummary;
     @Autowired
     private ChatRepository chats;
     @Autowired
@@ -116,6 +164,12 @@ class SqliteChallengeIntegrationTest {
     private UserReminderService reminders;
     @Autowired
     private CsvImporter csvImporter;
+    @Autowired
+    private ConversationService conversations;
+    @Autowired
+    private ExerciseCatalogEditor editor;
+    @MockitoBean
+    private ExerciseCatalogBrowser catalogBrowser;
     @MockitoBean
     private MessageSender telegram;
 
@@ -123,17 +177,64 @@ class SqliteChallengeIntegrationTest {
     static void databaseProperties(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", () -> "jdbc:sqlite:" + databaseDirectory.resolve("challenge-test.sqlite"));
         registry.add("challenge.bot.token", () -> "");
-        registry.add("challenge.bot.reps-round-mode", () -> "ceil");
     }
 
     @BeforeEach
     void clearFixtures() {
         for (String table : new String[] {
-                "completion", "program_day_message", "day_exercise", "program_participant", "program_day", "program", "chat",
+                "completion", "program_day_message", "exercise_preference", "day_exercise", "program_participant", "program_day", "program", "chat",
                 "user_reminder", "tg_user", "exercise_type_link", "exercise"
         }) {
             jdbc.update("DELETE FROM " + table);
         }
+    }
+
+    // Подходящая ссылка повышает только отправителя, гасится и не позволяет назначить второго администратора.
+    @Test
+    void claimsFirstAdminInviteOnlyOnce() throws Exception {
+        TgUser first = addUser(FIRST_USER);
+        TgUser staleProfile = users.findByTgId(FIRST_USER).orElseThrow();
+        TgUser second = addUser(FIRST_USER + 1);
+        String token = inviteToken();
+        Path file = databaseDirectory.resolve("first-admin-once");
+        writeFirstAdminInvite(file, token, Instant.now().plusSeconds(120));
+        FirstAdminInvite invite = new FirstAdminInvite(file.toString(), users);
+        com.pengrad.telegrambot.model.Chat.Type privateChat = com.pengrad.telegrambot.model.Chat.Type.Private;
+
+        assertThat(invite.claim(inviteMessage(first.getTgId(), first.getTgId(), privateChat, token), first)).isTrue();
+        assertThat(first.isAdmin()).isTrue();
+        assertThat(file).doesNotExist();
+
+        staleProfile.setName("Updated profile");
+        users.updateName(staleProfile);
+        assertThat(users.findByTgId(first.getTgId()).orElseThrow().isAdmin()).isTrue();
+
+        writeFirstAdminInvite(file, token, Instant.now().plusSeconds(120));
+        assertThat(invite.claim(inviteMessage(second.getTgId(), second.getTgId(), privateChat, token), second)).isFalse();
+        assertThat(users.findByTgId(second.getTgId()).orElseThrow().isAdmin()).isFalse();
+    }
+
+    // Просрочка, отключённая настройка, неверный токен и чужой или групповой чат не меняют роль.
+    @Test
+    void rejectsInvalidFirstAdminInviteRequests() throws Exception {
+        TgUser user = addUser(FIRST_USER);
+        String token = inviteToken();
+        Path file = databaseDirectory.resolve("first-admin-validation");
+        FirstAdminInvite invite = new FirstAdminInvite(file.toString(), users);
+        com.pengrad.telegrambot.model.Chat.Type privateChat = com.pengrad.telegrambot.model.Chat.Type.Private;
+        Message privateMessage = inviteMessage(user.getTgId(), user.getTgId(), privateChat, token);
+
+        writeFirstAdminInvite(file, token, Instant.now().minusSeconds(1));
+        assertThat(invite.claim(privateMessage, user)).isFalse();
+
+        writeFirstAdminInvite(file, token, Instant.now().plusSeconds(120));
+        assertThat(new FirstAdminInvite("", users).claim(privateMessage, user)).isFalse();
+        assertThat(invite.claim(inviteMessage(user.getTgId(), user.getTgId() + 1, privateChat, token), user)).isFalse();
+        assertThat(invite.claim(inviteMessage(user.getTgId(), user.getTgId(), privateChat, inviteToken()), user)).isFalse();
+        Message groupMessage = inviteMessage(user.getTgId(), GROUP_CHAT, com.pengrad.telegrambot.model.Chat.Type.supergroup, token);
+        assertThat(invite.claim(groupMessage, user)).isFalse();
+        assertThat(users.findByTgId(user.getTgId()).orElseThrow().isAdmin()).isFalse();
+        assertThat(file).exists();
     }
 
     // Во время рассылки 50 участникам другая запись проходит, а ручной и плановый запуски дают одну публикацию.
@@ -155,7 +256,7 @@ class SqliteChallengeIntegrationTest {
             assertThat(releaseGroup.await(15, TimeUnit.SECONDS)).isTrue();
             return new SentMessageInfo(11, null);
         });
-        when(telegram.sendVideo(eq(FIRST_USER), any(), anyString())).thenAnswer(invocation -> {
+        when(telegram.sendVideo(eq(FIRST_USER), any(), anyString(), anyString(), any())).thenAnswer(invocation -> {
             personalStarted.countDown();
             assertThat(releasePersonal.await(15, TimeUnit.SECONDS)).isTrue();
             throw new IllegalStateException("Имитация ошибки Telegram при личной отправке");
@@ -192,7 +293,8 @@ class SqliteChallengeIntegrationTest {
         });
         verify(telegram, times(1)).sendTextWithResult(eq(GROUP_CHAT), anyString());
         verify(telegram, times(1)).sendTextWithResult(eq(GROUP_CHAT), anyString(), any(Keyboard.class));
-        verify(telegram, times(51)).sendVideo(anyLong(), any(), anyString());
+        verify(telegram, times(1)).sendVideo(eq(GROUP_CHAT), any(), anyString());
+        verify(telegram, times(50)).sendVideo(anyLong(), any(), anyString(), anyString(), any());
         for (long telegramId = FIRST_USER; telegramId < FIRST_USER + 50; telegramId++) {
             verify(telegram).sendText(
                     eq(telegramId),
@@ -200,9 +302,16 @@ class SqliteChallengeIntegrationTest {
                     argThat(markup -> markup instanceof InlineKeyboardMarkup inline
                             && ("complete_day:" + day.getId()).equals(inline.inlineKeyboard()[0][0].callbackData()))
             );
-            verify(telegram).sendVideo(eq(telegramId), any(), eq("<b>" + EXERCISE_NAME + "</b>\nCount: 6 reps"));
+            String caption = "<b>" + EXERCISE_NAME + "</b>\nCount: 3 reps";
+            verify(telegram).sendVideo(
+                    eq(telegramId),
+                    any(),
+                    eq(caption),
+                    eq(caption),
+                    argThat(markup -> markup != null && markup.inlineKeyboard()[0][0].callbackData().endsWith(":very_easy"))
+            );
         }
-        verify(telegram, never()).sendVideo(eq(INACTIVE_USER), any(), anyString());
+        verify(telegram, never()).sendVideo(eq(INACTIVE_USER), any(), anyString(), anyString(), any());
     }
 
     // Если Telegram отклонил сообщение группы, повтор очищает частичную публикацию и использует сохранённое задание.
@@ -219,11 +328,23 @@ class SqliteChallengeIntegrationTest {
         assertThat(days.findById(day.getId()).orElseThrow().getStatus()).isEqualTo("planned");
         assertThat(dayMessages.findByProgramDay_IdOrderById(day.getId())).extracting(message -> message.getMessageId()).containsExactly(10);
         Integer firstExerciseLink = dayExercises.findByProgramDay_IdOrderById(day.getId()).getFirst().getId();
-        verify(telegram, never()).sendVideo(eq(FIRST_USER), any(), anyString());
+        verify(telegram, never()).sendVideo(eq(FIRST_USER), any(), anyString(), anyString(), any());
         dailyRunner.publishDueDays();
         verify(telegram).deleteMessage(GROUP_CHAT, 10);
         assertPublished(day, 11, 12, 13);
         assertThat(dayExercises.findByProgramDay_IdOrderById(day.getId())).extracting(link -> link.getId()).containsExactly(firstExerciseLink);
+    }
+
+    // Перевыкладка старого дня без задания не создаёт новое задание задним числом.
+    @Test
+    void doesNotRegenerateAnAlreadyPublishedDay() {
+        ProgramDay day = plannedDay();
+        day.setStatus("published");
+        days.save(day);
+
+        assertThat(dailyRunner.republishLastPublishedDay(day.getProgram().getId())).isEqualTo(ProgramActionResult.NO_CHANGES);
+        assertThat(dayExercises.findByProgramDay_IdOrderById(day.getId())).isEmpty();
+        verifyNoInteractions(telegram);
     }
 
     // Отметку может сохранить только активный участник опубликованного тренировочного дня, один раз.
@@ -300,12 +421,15 @@ class SqliteChallengeIntegrationTest {
     void importsUnicodeAndReplacesTypesAtomically() throws IOException {
         String header = "name,type_name,base_reps,is_static_reps,static_reps,reps_unit,enabled,selection_group,video_path,comment\n";
         Path csv = databaseDirectory.resolve("exercises.csv");
-        Files.writeString(csv, header + "Жим гантелей,Первый тип;Второй тип,10,false,0,reps,false,1,,Исходное описание\n");
+        Files.writeString(csv, header + "Жим гантелей,Первый тип;Второй тип,10,false,0,reps,false,1,videos/old.mp4,Исходное описание\n");
         assertThat(csvImporter.importExercises(csv)).isEqualTo(new ExerciseCsvImportResult(1, 0));
         Exercise original = exercises.findByName("Жим гантелей").orElseThrow();
         assertThat(original.getTypes()).extracting(ExerciseType::getName).containsExactlyInAnyOrder("Первый тип", "Второй тип");
         assertThat(original.getEnabled()).isFalse();
         assertThat(original.getSelectionGroup()).isEqualTo("1");
+        assertThat(exercises.updateFileId(original, "cached-old-video")).isOne();
+        assertThat(csvImporter.importExercises(csv)).isEqualTo(new ExerciseCsvImportResult(0, 1));
+        assertThat(exercises.findById(original.getId()).orElseThrow().getFileId()).isEqualTo("cached-old-video");
         Files.writeString(csv, header + "Жим гантелей,Второй тип|Третий тип,12,false,0,reps,,7,,Обновлённое описание\n");
         assertThat(csvImporter.importExercises(csv)).isEqualTo(new ExerciseCsvImportResult(0, 1));
         Exercise updated = exercises.findByName("Жим гантелей").orElseThrow();
@@ -314,6 +438,8 @@ class SqliteChallengeIntegrationTest {
         assertThat(updated.getEnabled()).isFalse();
         assertThat(updated.getSelectionGroup()).isEqualTo("7");
         assertThat(updated.getComment()).isEqualTo("Обновлённое описание");
+        assertThat(updated.getVideoPath()).isNull();
+        assertThat(updated.getFileId()).isNull();
         Files.writeString(csv, header
                 + "Жим гантелей,Временный тип,99,false,0,reps,true,9,,Частичное изменение\n"
                 + "Другое упражнение,Тип ошибочной строки,не число,false,0,reps,true,,,\n");
@@ -328,6 +454,323 @@ class SqliteChallengeIntegrationTest {
         assertThat(exerciseTypes.findByName("Тип ошибочной строки")).isEmpty();
     }
 
+    // Пропущенная сложность даёт 3 новой записи и сохраняет старую, а значение вне шкалы отменяет весь импорт.
+    @Test
+    void importsOptionalDifficultyAndRejectsOutOfRangeValues() throws IOException {
+        String header = "name,type_name,base_reps,is_static_reps,static_reps";
+        String first = "Fixture A,Fixture type,10,false,0";
+        String second = "Fixture B,Fixture type,10,false,0";
+        Path csv = databaseDirectory.resolve("difficulty.csv");
+        Files.writeString(csv, header + "\n" + first + "\n");
+        csvImporter.importExercises(csv);
+        assertThat(exercises.findByName("Fixture A").orElseThrow().getDifficulty()).isEqualTo(3);
+
+        Files.writeString(csv, header + ",difficulty\n" + first + ",5\n" + second + ",1\n");
+        csvImporter.importExercises(csv);
+        assertThat(exercises.findByName("Fixture A").orElseThrow().getDifficulty()).isEqualTo(5);
+        assertThat(exercises.findByName("Fixture B").orElseThrow().getDifficulty()).isOne();
+
+        Files.writeString(csv, header + ",difficulty\n" + first + ",\n");
+        csvImporter.importExercises(csv);
+        Files.writeString(csv, header + "\n" + first + "\n");
+        csvImporter.importExercises(csv);
+        assertThat(exercises.findByName("Fixture A").orElseThrow().getDifficulty()).isEqualTo(5);
+
+        for (String invalid : List.of("0", "6", "2.5", "hard")) {
+            Files.writeString(csv, header + ",difficulty\n" + first + ",2\n" + second + "," + invalid + "\n");
+            assertThatThrownBy(() -> csvImporter.importExercises(csv))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("Строка 3")
+                    .hasMessageContaining("difficulty");
+        }
+        assertThat(exercises.findByName("Fixture A").orElseThrow().getDifficulty()).isEqualTo(5);
+        assertThat(exercises.findByName("Fixture B").orElseThrow().getDifficulty()).isOne();
+    }
+
+    // Изменение одного поля сохраняет другие поля, но устаревшее значение и занятое имя блокируются.
+    @Test
+    void editsOnlyTheExpectedFieldAndKeepsExerciseId() {
+        plannedDay();
+        Exercise original = exercises.findByName(EXERCISE_NAME).orElseThrow();
+        Exercise another = new Exercise();
+        another.setName("Other exercise");
+        another.setBaseReps(3);
+        exercises.save(another);
+        int id = original.getId();
+
+        assertThat(exercises.editField(id, ExerciseEditField.BASE, 10, 12)).isOne();
+        assertThat(exercises.editField(id, ExerciseEditField.BASE, 10, 15)).isZero();
+        assertThat(exercises.editField(id, ExerciseEditField.COMMENT, null, "Описание")).isOne();
+        assertThat(exercises.editField(id, ExerciseEditField.UNIT, RepsUnit.REPS, RepsUnit.SEC)).isOne();
+        assertThat(exercises.editField(id, ExerciseEditField.MODE, false, true)).isOne();
+        assertThat(exercises.editField(id, ExerciseEditField.NAME, EXERCISE_NAME, another.getName())).isZero();
+        assertThat(exercises.editField(id, ExerciseEditField.NAME, EXERCISE_NAME, "New name")).isOne();
+
+        Exercise changed = exercises.findByName("New name").orElseThrow();
+        assertThat(changed.getId()).isEqualTo(id);
+        assertThat(changed.getBaseReps()).isEqualTo(12);
+        assertThat(changed.getComment()).isEqualTo("Описание");
+        assertThat(changed.getStaticReps()).isTrue();
+        assertThat(changed.getRepsUnit()).isEqualTo(RepsUnit.SEC);
+        assertThat(changed.getTypes()).extracting(ExerciseType::getName).containsExactly(TYPE_NAME);
+    }
+
+    // Редактор показывает текущее описание, экранирует HTML и сокращает длинную старую запись.
+    @Test
+    void previewsExistingCommentSafely() {
+        plannedDay();
+        Exercise exercise = exercises.findByName(EXERCISE_NAME).orElseThrow();
+        String comment = "A < B & C " + "текст ".repeat(200) + "конец";
+        assertThat(exercises.editField(exercise.getId(), ExerciseEditField.COMMENT, null, comment)).isOne();
+        TgUser user = addUser(FIRST_USER);
+        user.setRole(UserRole.ADMIN);
+        user.setLocale(Locale.ENGLISH);
+        when(telegram.sendTextWithResult(eq(FIRST_USER), anyString(), any(ForceReply.class))).thenReturn(new SentMessageInfo(62, null));
+        editor.handle(FIRST_USER, user, "xed:open:" + exercise.getId());
+        ExerciseEditState menu = conversations.find(FIRST_USER).orElseThrow().getExerciseEdit();
+        editor.handle(FIRST_USER, user, "xed:" + menu.token() + ":comment");
+
+        verify(telegram).sendText(
+                eq(FIRST_USER),
+                argThat(text -> text.startsWith("Description\nCurrent value: A &lt; B &amp; C ") && text.endsWith("…") && !text.contains("конец")),
+                any(InlineKeyboardMarkup.class)
+        );
+        assertThat(exercises.findById(exercise.getId()).orElseThrow().getComment()).isEqualTo(comment);
+    }
+
+    // Кнопки администратора задают только целую сложность 1–5 и сразу сохраняют выбранное значение.
+    @Test
+    void editsDifficultyThroughAdminButtons() {
+        plannedDay();
+        Exercise exercise = exercises.findByName(EXERCISE_NAME).orElseThrow();
+        TgUser user = addUser(FIRST_USER);
+        user.setRole(UserRole.ADMIN);
+        user.setLocale(Locale.ENGLISH);
+        editor.handle(FIRST_USER, user, "xed:open:" + exercise.getId());
+        ExerciseEditState menu = conversations.find(FIRST_USER).orElseThrow().getExerciseEdit();
+        editor.handle(FIRST_USER, user, "xed:" + menu.token() + ":difficulty");
+
+        ArgumentCaptor<InlineKeyboardMarkup> keyboard = ArgumentCaptor.forClass(InlineKeyboardMarkup.class);
+        verify(telegram).sendText(eq(FIRST_USER), eq("Difficulty\nCurrent value: 3"), keyboard.capture());
+        ExerciseEditState field = conversations.find(FIRST_USER).orElseThrow().getExerciseEdit();
+        assertThat(field.promptMessageId()).isNull();
+        assertThat(keyboard.getValue().inlineKeyboard()[0]).extracting(InlineKeyboardButton::text)
+                .containsExactly("1", "2", "3", "4", "5");
+
+        editor.handle(FIRST_USER, user, "xed:" + field.token() + ":6");
+        assertThat(exercises.findById(exercise.getId()).orElseThrow().getDifficulty()).isEqualTo(3);
+        editor.handle(FIRST_USER, user, keyboard.getValue().inlineKeyboard()[0][4].callbackData());
+        assertThat(exercises.findById(exercise.getId()).orElseThrow().getDifficulty()).isEqualTo(5);
+    }
+
+    // Редактор отклоняет ссылку на себя, сохраняет подходящую замену, а повторный CSV-импорт сохраняет эту связь.
+    @Test
+    void editsAndClearsAnEasierAlternative() throws IOException {
+        String header = "name,type_name,base_reps,is_static_reps,static_reps,difficulty\n";
+        Path csv = databaseDirectory.resolve("alternative-exercises.csv");
+        Files.writeString(csv, header + "Step-up,Legs,5,false,0,3\nLow step-up,Legs,3,false,0,1\n");
+        csvImporter.importExercises(csv);
+        Exercise source = exercises.findByName("Step-up").orElseThrow();
+        Exercise candidate = exercises.findByName("Low step-up").orElseThrow();
+        TgUser user = addUser(FIRST_USER);
+        user.setRole(UserRole.ADMIN);
+        user.setLocale(Locale.ENGLISH);
+        when(telegram.sendTextWithResult(eq(FIRST_USER), anyString(), any(ForceReply.class))).thenReturn(new SentMessageInfo(62, null));
+        editor.handle(FIRST_USER, user, "xed:open:" + source.getId());
+        ExerciseEditState menu = conversations.find(FIRST_USER).orElseThrow().getExerciseEdit();
+        editor.handle(FIRST_USER, user, "xed:" + menu.token() + ":alternative");
+        Message message = mock(Message.class);
+        Message reply = mock(Message.class);
+        when(message.replyToMessage()).thenReturn(reply);
+        when(reply.messageId()).thenReturn(62);
+        editor.handleInput(new MessageHandlerContext(FIRST_USER, FIRST_USER, message, source.getId().toString(), Locale.ENGLISH, true, false));
+        assertThat(exercises.findById(source.getId()).orElseThrow().getAlternativeExerciseId()).isNull();
+        editor.handleInput(new MessageHandlerContext(FIRST_USER, FIRST_USER, message, candidate.getId().toString(), Locale.ENGLISH, true, false));
+        assertThat(exercises.findById(source.getId()).orElseThrow().getAlternativeExerciseId()).isEqualTo(candidate.getId());
+        csvImporter.importExercises(csv);
+        assertThat(exercises.findById(source.getId()).orElseThrow().getAlternativeExerciseId()).isEqualTo(candidate.getId());
+
+        ExerciseEditState updatedMenu = conversations.find(FIRST_USER).orElseThrow().getExerciseEdit();
+        editor.handle(FIRST_USER, user, "xed:" + updatedMenu.token() + ":alternative");
+        ExerciseEditState field = conversations.find(FIRST_USER).orElseThrow().getExerciseEdit();
+        editor.handle(FIRST_USER, user, "xed:" + field.token() + ":clear");
+        assertThat(exercises.findById(source.getId()).orElseThrow().getAlternativeExerciseId()).isNull();
+    }
+
+    // Устаревший ответ и потеря роли не сохраняют видео. Корректная загрузка убирает прежний путь.
+    @Test
+    void editsVideoOnlyForAnAdminReplyToTheActivePrompt() {
+        plannedDay();
+        Exercise original = exercises.findByName(EXERCISE_NAME).orElseThrow();
+        assertThat(exercises.editVideo(original, "videos/old.mp4", "old-id")).isOne();
+        conversations.clear(FIRST_USER);
+        TgUser user = addUser(FIRST_USER);
+        user.setLocale(Locale.ENGLISH);
+        String open = "xed:open:" + original.getId();
+        editor.handle(FIRST_USER, user, open);
+        assertThat(conversations.find(FIRST_USER)).isEmpty();
+
+        user.setRole(UserRole.ADMIN);
+        when(telegram.sendTextWithResult(eq(FIRST_USER), anyString(), any(ForceReply.class)))
+                .thenReturn(new SentMessageInfo(50, null), new SentMessageInfo(51, null), new SentMessageInfo(52, null));
+        editor.handle(FIRST_USER, user, open);
+        ExerciseEditState firstMenu = conversations.find(FIRST_USER).orElseThrow().getExerciseEdit();
+        editor.handle(FIRST_USER, user, "xed:" + firstMenu.token() + ":video");
+        verify(telegram).sendText(eq(FIRST_USER), eq("Video\nCurrent value: Telegram video\nvideos/old.mp4"), any(InlineKeyboardMarkup.class));
+        verify(telegram).sendTextWithResult(eq(FIRST_USER), argThat(text -> text.contains("./videos/example.mp4")), any(ForceReply.class));
+        ExerciseEditState firstPrompt = conversations.find(FIRST_USER).orElseThrow().getExerciseEdit();
+        editor.handle(FIRST_USER, user, "xed:" + firstPrompt.token() + ":cancel");
+        editor.handle(FIRST_USER, user, "xed:" + firstMenu.token() + ":video");
+        ExerciseEditState secondMenu = conversations.find(FIRST_USER).orElseThrow().getExerciseEdit();
+        assertThat(secondMenu.field()).isNull();
+        editor.handle(FIRST_USER, user, "xed:" + secondMenu.token() + ":video");
+
+        Message message = mock(Message.class);
+        Message reply = mock(Message.class);
+        Video video = mock(Video.class);
+        when(message.replyToMessage()).thenReturn(reply);
+        when(message.video()).thenReturn(video);
+        when(video.fileId()).thenReturn("new-id");
+        when(reply.messageId()).thenReturn(50);
+        editor.handleInput(new MessageHandlerContext(FIRST_USER, FIRST_USER, message, null, Locale.ENGLISH, true, false));
+        assertThat(exercises.findById(original.getId()).orElseThrow().getFileId()).isEqualTo("old-id");
+
+        when(reply.messageId()).thenReturn(51);
+        editor.handleInput(new MessageHandlerContext(FIRST_USER, FIRST_USER, message, null, Locale.ENGLISH, false, false));
+        assertThat(conversations.find(FIRST_USER)).isEmpty();
+        assertThat(exercises.findById(original.getId()).orElseThrow().getFileId()).isEqualTo("old-id");
+
+        editor.handle(FIRST_USER, user, open);
+        ExerciseEditState thirdMenu = conversations.find(FIRST_USER).orElseThrow().getExerciseEdit();
+        editor.handle(FIRST_USER, user, "xed:" + thirdMenu.token() + ":video");
+        when(reply.messageId()).thenReturn(52);
+        editor.handleInput(new MessageHandlerContext(FIRST_USER, FIRST_USER, message, null, Locale.ENGLISH, true, false));
+        Exercise changed = exercises.findById(original.getId()).orElseThrow();
+        assertThat(changed.getVideoPath()).isNull();
+        assertThat(changed.getFileId()).isEqualTo("new-id");
+        assertThat(exercises.updateFileId(original, "old-cache")).isZero();
+    }
+
+    // Два независимых изменения типов сохраняют остальные связи и не позволяют удалить последний тип.
+    @Test
+    void editsIndividualTypeLinks() {
+        plannedDay();
+        Exercise exercise = exercises.findByName(EXERCISE_NAME).orElseThrow();
+        int id = exercise.getId();
+        assertThat(exercises.removeType(id, TYPE_NAME)).isZero();
+        ExerciseType another = new ExerciseType();
+        another.setName("Another type");
+        exerciseTypes.save(another);
+        assertThat(exercises.addType(id, another.getName())).isOne();
+        assertThat(exercises.addType(id, another.getName())).isZero();
+        assertThat(exercises.removeType(id, TYPE_NAME)).isOne();
+        assertThat(exercises.findById(id).orElseThrow().getTypes()).extracting(ExerciseType::getName).containsExactly(another.getName());
+    }
+
+    // Новый челлендж сохраняет уровень и три слота при полном каталоге.
+    @Test
+    void createsProgramWithSelectedDifficultyAndThreeExercises() {
+        ConversationSession session = conversations.start(FIRST_USER, ConversationStep.CREATE_CHALLENGE_AWAIT_DIFFICULTY);
+        session.setChatTgId(GROUP_CHAT);
+        session.setChatTitle("Training group");
+        session.setDaysTotal(5);
+        session.setStartDate(LocalDate.now(ZoneOffset.UTC).plusDays(1));
+        session.setPostTime("09:00");
+        session.setTimezone("UTC");
+        session.setTypesPerDay(2);
+        session.setRestDayFrequency(2);
+        MessageHandlerContext invalidDifficulty = new MessageHandlerContext(FIRST_USER, FIRST_USER, null, "6", Locale.ENGLISH, true, false);
+        messageHandlers.handle(session.getStep(), invalidDifficulty);
+        assertThat(session.getStep()).isEqualTo(ConversationStep.CREATE_CHALLENGE_AWAIT_DIFFICULTY);
+        MessageHandlerContext validDifficulty = new MessageHandlerContext(FIRST_USER, FIRST_USER, null, "5", Locale.ENGLISH, true, false);
+        messageHandlers.handle(session.getStep(), validDifficulty);
+        assertThat(session.getStep()).isEqualTo(ConversationStep.CREATE_CHALLENGE_AWAIT_TYPES_PER_DAY);
+        assertThat(challengeSummary.build(session, Locale.ENGLISH)).contains("Difficulty: 5", "Exercises per day: 3");
+
+        Exercise first = saveSelectionExercise("Pull-ups", "1");
+        Exercise regular = saveSelectionExercise("Core", null);
+        saveSelectionExercise("Legs", null);
+        assertThat(challengeAdmin.createProgram(session)).isEmpty();
+        assertThat(chats.findByTgChatId(GROUP_CHAT)).isEmpty();
+
+        saveSelectionExercise("Push-ups", "2");
+        Program program = challengeAdmin.createProgram(session).orElseThrow();
+        Program saved = programs.findById(program.getId()).orElseThrow();
+        assertThat(saved.getDifficulty()).isEqualTo(5);
+        assertThat(saved.getExercisesPerDay()).isEqualTo(3);
+        ProgramDay day = days.findByProgram_IdAndDate(saved.getId(), saved.getStartDate()).orElseThrow();
+        for (Exercise exercise : List.of(first, regular)) {
+            DayExercise entry = new DayExercise();
+            entry.setProgramDay(day);
+            entry.setExercise(exercise);
+            entry.setReps(10);
+            dayExercises.save(entry);
+        }
+        assertThat(dayExercises.findPriorExercises(saved.getId(), 1)).isEmpty();
+        assertThat(dayExercises.findPriorExercises(saved.getId(), 4))
+                .containsExactly(new PastExercise(1, first.getId()), new PastExercise(1, regular.getId()));
+        conversations.clear(FIRST_USER);
+    }
+
+    // После выбора часового пояса диалог показывает уровни 1–5 и сохраняет подтверждённую программу.
+    @Test
+    void createsProgramThroughAdminDifficultyConversation() {
+        saveSelectionExercise("Pull-ups", "1");
+        saveSelectionExercise("Push-ups", "2");
+        saveSelectionExercise("Core", null);
+        saveSelectionExercise("Legs", null);
+        ConversationSession session = conversations.start(FIRST_USER, ConversationStep.CREATE_CHALLENGE_AWAIT_TIMEZONE);
+        session.setChatTgId(GROUP_CHAT);
+        session.setChatTitle("Training group");
+        session.setDaysTotal(5);
+        session.setStartDate(LocalDate.now(ZoneOffset.UTC).plusDays(1));
+        session.setPostTime("09:00");
+
+        submitAdminMessage(session, "UTC");
+        assertThat(session.getStep()).isEqualTo(ConversationStep.CREATE_CHALLENGE_AWAIT_DIFFICULTY);
+        ArgumentCaptor<Keyboard> keyboard = ArgumentCaptor.forClass(Keyboard.class);
+        verify(telegram).sendText(eq(FIRST_USER), argThat(text -> text.startsWith("Choose a difficulty from 1 to 5")), keyboard.capture());
+        JsonArray rows = BotUtils.GSON.toJsonTree(keyboard.getValue()).getAsJsonObject().getAsJsonArray("keyboard");
+        assertThat(rows.get(0).getAsJsonArray()).extracting(button -> button.getAsJsonObject().get("text").getAsString())
+                .containsExactly("1", "2", "3", "4", "5");
+
+        for (String invalid : List.of("0", "6")) {
+            submitAdminMessage(session, invalid);
+            assertThat(session.getStep()).isEqualTo(ConversationStep.CREATE_CHALLENGE_AWAIT_DIFFICULTY);
+        }
+        verify(telegram, times(2)).sendText(eq(FIRST_USER), eq("Enter a number from 1 to 5."), any(Keyboard.class));
+        submitAdminMessage(session, "5");
+        assertThat(session.getStep()).isEqualTo(ConversationStep.CREATE_CHALLENGE_AWAIT_TYPES_PER_DAY);
+        submitAdminMessage(session, "2");
+        submitAdminMessage(session, "0");
+        assertThat(session.getStep()).isEqualTo(ConversationStep.CREATE_CHALLENGE_AWAIT_CONFIRMATION);
+        verify(telegram).sendText(
+                eq(FIRST_USER),
+                argThat(text -> text.contains("Difficulty: 5") && text.contains("Exercises per day: 3")),
+                any(Keyboard.class)
+        );
+        submitAdminMessage(session, "Create challenge");
+
+        assertThat(conversations.find(FIRST_USER)).isEmpty();
+        assertThat(programs.findByStatusIn(List.of(ProgramStatus.SCHEDULED))).singleElement().satisfies(saved -> {
+            assertThat(saved.getChat().getTgChatId()).isEqualTo(GROUP_CHAT);
+            assertThat(saved.getDifficulty()).isEqualTo(5);
+            assertThat(saved.getExercisesPerDay()).isEqualTo(3);
+        });
+    }
+
+    private void submitAdminMessage(ConversationSession session, String text) {
+        messageHandlers.handle(session.getStep(), new MessageHandlerContext(FIRST_USER, FIRST_USER, null, text, Locale.ENGLISH, true, false));
+    }
+
+    private Exercise saveSelectionExercise(String name, String group) {
+        Exercise exercise = new Exercise();
+        exercise.setName(name);
+        exercise.setSelectionGroup(group);
+        exercise.setBaseReps(10);
+        return exercises.save(exercise);
+    }
+
     private ProgramDay plannedDay() {
         Chat chat = new Chat();
         chat.setTgChatId(GROUP_CHAT);
@@ -339,6 +782,7 @@ class SqliteChallengeIntegrationTest {
         });
         Exercise exercise = new Exercise();
         exercise.setName(EXERCISE_NAME);
+        exercise.setSelectionGroup("1");
         exercise.setBaseReps(10);
         exercise.getTypes().add(type);
         exercises.save(exercise);
@@ -363,7 +807,32 @@ class SqliteChallengeIntegrationTest {
         user.setTgId(telegramId);
         user.setLocaleCode("en");
         user.setMaxPullUps(6);
+        user.setMaxPushUps(12);
         return users.save(user);
+    }
+
+    private String inviteToken() {
+        byte[] bytes = new byte[32];
+        new SecureRandom().nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private void writeFirstAdminInvite(Path file, String token, Instant expiry) throws Exception {
+        byte[] digest = MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.US_ASCII));
+        Files.writeString(file, expiry.getEpochSecond() + "\n" + HexFormat.of().formatHex(digest) + "\n");
+    }
+
+    private Message inviteMessage(long senderId, long chatId, com.pengrad.telegrambot.model.Chat.Type type, String token) {
+        Message message = mock(Message.class);
+        com.pengrad.telegrambot.model.User sender = mock(com.pengrad.telegrambot.model.User.class);
+        com.pengrad.telegrambot.model.Chat chat = mock(com.pengrad.telegrambot.model.Chat.class);
+        when(message.from()).thenReturn(sender);
+        when(message.chat()).thenReturn(chat);
+        when(message.text()).thenReturn("/start setup_" + token);
+        when(sender.id()).thenReturn(senderId);
+        when(chat.id()).thenReturn(chatId);
+        when(chat.type()).thenReturn(type);
+        return message;
     }
 
     private void addParticipant(ProgramDay day, TgUser user, boolean active) {
@@ -393,7 +862,12 @@ class SqliteChallengeIntegrationTest {
     @MapperScan("su.msk.nlx2.challengebot.repository")
     @Import({
             SqliteConfiguration.class, LocalizationConfig.class, BotMessages.class, DailyRunner.class, ExerciseSelector.class,
-            RepsCalculator.class, ChallengeKeyboardFactory.class, UserReminderService.class, UserService.class, CsvImporter.class
+            RepsCalculator.class, ChallengeKeyboardFactory.class, UserReminderService.class, UserService.class, CsvImporter.class,
+            ExerciseFeedbackService.class, ExerciseAlternativeService.class, PersonalExerciseSender.class, ExerciseFeedbackKeyboard.class,
+            ExerciseCatalogEditor.class, ExerciseEditorKeyboard.class, ConversationService.class, ChallengeAdminService.class,
+            AdminKeyboardFactory.class, UserKeyboardFactory.class, ChallengeSummaryBuilder.class, MessageHandlerProvider.class,
+            AdminAwaitTimezoneMessageHandler.class, AdminAwaitDifficultyMessageHandler.class, AdminAwaitTypesPerDayMessageHandler.class,
+            AdminAwaitRestDayFrequencyMessageHandler.class, AdminAwaitConfirmationMessageHandler.class
     })
     static class TestConfiguration {
     }

@@ -619,8 +619,10 @@ class SqliteChallengeIntegrationTest {
         csvImporter.importExercises(csv);
         assertThat(exercises.findById(source.getId()).orElseThrow().getAlternativeExerciseId()).isEqualTo(candidate.getId());
 
-        ExerciseEditState updatedMenu = conversations.find(FIRST_USER).orElseThrow().getExerciseEdit();
-        editor.handle(FIRST_USER, user, "xed:" + updatedMenu.token() + ":alternative");
+        assertThat(conversations.find(FIRST_USER)).isEmpty();
+        editor.handle(FIRST_USER, user, "xed:open:" + source.getId());
+        ExerciseEditState reopenedMenu = conversations.find(FIRST_USER).orElseThrow().getExerciseEdit();
+        editor.handle(FIRST_USER, user, "xed:" + reopenedMenu.token() + ":alternative");
         ExerciseEditState field = conversations.find(FIRST_USER).orElseThrow().getExerciseEdit();
         editor.handle(FIRST_USER, user, "xed:" + field.token() + ":clear");
         assertThat(exercises.findById(source.getId()).orElseThrow().getAlternativeExerciseId()).isNull();
@@ -682,11 +684,12 @@ class SqliteChallengeIntegrationTest {
         assertThat(changed.getFileId()).isEqualTo("new-id");
         assertThat(exercises.updateFileId(original, "old-cache")).isZero();
 
-        // Отмена, потеря прав и сохранение убирают только соответствующие запросы бота.
+        // Отмена поля убирает запрос, а потеря роли и сохранение также закрывают редактор.
+        assertThat(conversations.find(FIRST_USER)).isEmpty();
+        verify(telegram, times(2)).deleteMessage(FIRST_USER, 49);
         verify(telegram).deleteMessage(FIRST_USER, 50);
         verify(telegram).deleteMessage(FIRST_USER, 51);
         verify(telegram).deleteMessage(FIRST_USER, 52);
-        verify(telegram).editText(eq(FIRST_USER), eq(49), argThat(text -> text.endsWith("Change saved.")), any(InlineKeyboardMarkup.class));
     }
 
     // Два независимых изменения типов сохраняют остальные связи и не позволяют удалить последний тип.

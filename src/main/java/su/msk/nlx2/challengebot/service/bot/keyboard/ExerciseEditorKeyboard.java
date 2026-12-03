@@ -79,7 +79,7 @@ public class ExerciseEditorKeyboard {
             keyboard.addRow(button(locale, state, "next", "next"));
         }
         return keyboard.addRow(button(locale, state, "new_type", "new_type"))
-                .addRow(button(locale, state, "back", "cancel"));
+                .addRow(button(locale, state, "back", "cancel"), button(locale, state, "done", "done"));
     }
 
     private InlineKeyboardButton button(Locale locale, ExerciseEditState state, String key, String action) {

@@ -32,15 +32,11 @@ public class CatalogScreen {
 
     void show(long chatId, String html, InlineKeyboardMarkup keyboard, List<String> details) {
         Screen screen = screens.computeIfAbsent(chatId, ignored -> new Screen());
-        Integer previousId = screen.messageId;
-        if (previousId == null || !sender.editText(chatId, previousId, html, keyboard)) {
-            Integer newId = sender.sendTextWithResult(chatId, html, keyboard).messageId();
-            if (newId == null) {
-                return;
-            }
-            screen.messageId = newId;
-            retire(chatId, previousId);
+        Integer messageId = showMessage(chatId, screen.messageId, html, keyboard);
+        if (messageId == null) {
+            return;
         }
+        screen.messageId = messageId;
         if (!screen.details.equals(details)) {
             screen.detailIds.forEach(id -> sender.deleteMessage(chatId, id));
             screen.detailIds.clear();
@@ -51,6 +47,28 @@ public class CatalogScreen {
                 }
             }
             screen.details = screen.detailIds.size() == details.size() ? details : List.of();
+        }
+    }
+
+    void showEditor(long chatId, String html, InlineKeyboardMarkup keyboard) {
+        Screen screen = screens.computeIfAbsent(chatId, ignored -> new Screen());
+        Integer messageId = showMessage(chatId, screen.editorMessageId, html, keyboard);
+        if (messageId != null) {
+            screen.editorMessageId = messageId;
+        }
+    }
+
+    public boolean isEditorMessage(long chatId, Integer messageId) {
+        Screen screen = screens.get(chatId);
+        return screen != null && messageId != null && messageId.equals(screen.editorMessageId);
+    }
+
+    void closeEditor(long chatId) {
+        Screen screen = screens.get(chatId);
+        if (screen != null) {
+            Integer editorMessageId = screen.editorMessageId;
+            screen.editorMessageId = null;
+            retire(chatId, editorMessageId);
         }
     }
 
@@ -76,6 +94,7 @@ public class CatalogScreen {
     }
 
     public void close(long chatId, Integer keepMessageId) {
+        closeEditor(chatId);
         clearVideo(chatId);
         Screen screen = screens.remove(chatId);
         if (screen == null) {
@@ -87,6 +106,17 @@ public class CatalogScreen {
         }
     }
 
+    private Integer showMessage(long chatId, Integer previousId, String html, InlineKeyboardMarkup keyboard) {
+        if (previousId != null && sender.editText(chatId, previousId, html, keyboard)) {
+            return previousId;
+        }
+        Integer messageId = sender.sendTextWithResult(chatId, html, keyboard).messageId();
+        if (messageId != null) {
+            retire(chatId, previousId);
+        }
+        return messageId;
+    }
+
     private void retire(long chatId, Integer messageId) {
         if (messageId != null && !sender.deleteMessage(chatId, messageId)) {
             sender.clearInlineKeyboard(chatId, messageId);
@@ -95,6 +125,7 @@ public class CatalogScreen {
 
     private static class Screen {
         private Integer messageId;
+        private Integer editorMessageId;
         private Preview preview;
         private List<String> details = List.of();
         private final List<Integer> detailIds = new ArrayList<>();

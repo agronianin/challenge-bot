@@ -12,7 +12,7 @@ import static org.mockito.Mockito.when;
 
 import com.pengrad.telegrambot.model.request.InlineKeyboardButton;
 import com.pengrad.telegrambot.model.request.InlineKeyboardMarkup;
-import com.pengrad.telegrambot.model.request.Keyboard;
+import com.pengrad.telegrambot.model.request.ForceReply;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -48,6 +48,7 @@ import su.msk.nlx2.challengebot.service.bot.keyboard.UserKeyboardFactory;
 class ExerciseCatalogBrowserTest {
     private static final long CHAT_ID = 101L;
     private static final int MENU_ID = 15;
+    private static final int EDITOR_ID = 16;
     private static final String TYPE = "Balance: равновесие & координация (длинное название для проверки лимита Telegram)";
     private final ExerciseRepository repository = mock(ExerciseRepository.class);
     private final MessageSender sender = mock(MessageSender.class);
@@ -91,6 +92,7 @@ class ExerciseCatalogBrowserTest {
         exercises.add(exercise(11, "Disabled", "Mobility", false));
         when(repository.findAll()).thenReturn(exercises);
         when(repository.findById(last.getId())).thenReturn(Optional.of(last));
+        stubEditor();
         InOrder sent = inOrder(sender);
 
         InlineKeyboardMarkup mainMenu = new UserKeyboardFactory(messages).mainMenu(user.getLocale(), user.isAdmin(), false);
@@ -108,18 +110,19 @@ class ExerciseCatalogBrowserTest {
         handler.handle(CHAT_ID, user, callback(second, "Balance 09"));
         InlineKeyboardMarkup card = nextKeyboard(sent, null);
         editor.handle(CHAT_ID, user, callback(card, "Edit"));
-        InlineKeyboardMarkup edit = nextKeyboard(sent, null);
+        InlineKeyboardMarkup edit = openedEditor(sent);
         editor.handle(CHAT_ID, user, callback(edit, "Calculation mode"));
-        InlineKeyboardMarkup mode = nextKeyboard(sent, "Calculation mode\nCurrent value: Dynamic");
+        InlineKeyboardMarkup mode = editedKeyboard(sent, EDITOR_ID, "Calculation mode\nCurrent value: Dynamic");
         editor.handle(CHAT_ID, user, callback(mode, "Cancel"));
-        InlineKeyboardMarkup returned = nextKeyboard(sent, null);
+        InlineKeyboardMarkup returned = editedKeyboard(sent, EDITOR_ID, null);
         editor.handle(CHAT_ID, user, callback(returned, "← Back to exercise"));
-        InlineKeyboardMarkup restored = nextKeyboard(sent, null);
-        handler.handle(CHAT_ID, user, callback(restored, "Back to list"));
+        verify(sender).deleteMessage(CHAT_ID, EDITOR_ID);
+        verify(sender, never()).deleteMessage(CHAT_ID, 25);
+        handler.handle(CHAT_ID, user, callback(card, "Back to list"));
         assertThat(buttonLabels(nextKeyboard(sent, title + " · page 2 of 2"))).isEqualTo(buttonLabels(second));
         verify(sender).sendVideo(CHAT_ID, last, "", "Video is unavailable.");
         verify(sender).deleteMessage(CHAT_ID, 25);
-        verify(sender, never()).sendTextWithResult(eq(CHAT_ID), anyString(), any(Keyboard.class));
+        verify(sender).sendTextWithResult(eq(CHAT_ID), anyString(), any(InlineKeyboardMarkup.class));
     }
 
     // Старый фильтр по удалённому типу возвращает к выбору актуальных типов.
@@ -154,6 +157,7 @@ class ExerciseCatalogBrowserTest {
         exercise.setFileId("fixture-file-id");
         when(sender.sendVideo(CHAT_ID, exercise, "", "Video is unavailable.")).thenReturn(new SentMessageInfo(25, "fixture-file-id"));
         when(repository.findById(13)).thenReturn(Optional.of(exercise));
+        stubEditor();
         InOrder sent = inOrder(sender);
 
         browser.showCard(CHAT_ID, user(UserRole.USER), 13);
@@ -169,7 +173,8 @@ class ExerciseCatalogBrowserTest {
 
         TgUser admin = user(UserRole.ADMIN);
         editor.handle(CHAT_ID, admin, "xed:open:13");
-        assertThat(buttonLabels(nextKeyboard(sent, null))).contains("Fixed standard load").doesNotContain("Base amount");
+        assertThat(buttonLabels(openedEditor(sent))).contains("Fixed standard load").doesNotContain("Base amount");
+        editor.close(CHAT_ID);
 
         // Старая динамическая запись хранит базу 10 и добавку 15, которые должны отображаться одним числом.
         exercise.setStaticReps(false);
@@ -186,11 +191,11 @@ class ExerciseCatalogBrowserTest {
         assertThat(callback(keys.getValue(), "Edit")).isEqualTo("xed:open:13");
 
         editor.handle(CHAT_ID, admin, callback(keys.getValue(), "Edit"));
-        InlineKeyboardMarkup edit = nextKeyboard(sent, null);
+        InlineKeyboardMarkup edit = openedEditor(sent);
         assertThat(buttonLabels(edit)).contains("Base amount").doesNotContain("Constant amount added to base load", "Fixed standard load");
-        when(sender.sendTextWithResult(eq(CHAT_ID), anyString(), any(Keyboard.class))).thenReturn(new SentMessageInfo(26, null));
+        when(sender.sendTextWithResult(eq(CHAT_ID), anyString(), any(ForceReply.class))).thenReturn(new SentMessageInfo(26, null));
         editor.handle(CHAT_ID, admin, callback(edit, "Base amount"));
-        nextKeyboard(sent, "Base amount\nCurrent value: 25");
+        editedKeyboard(sent, EDITOR_ID, "Base amount\nCurrent value: 25");
     }
 
     // Выключенное упражнение скрыто даже по прямой кнопке, а у администратора отмечено в списке.
@@ -232,9 +237,24 @@ class ExerciseCatalogBrowserTest {
         verify(sender).editText(eq(CHAT_ID), eq(replacementId), eq("Choose an exercise type · page 1 of 1"), any(InlineKeyboardMarkup.class));
     }
 
-    private InlineKeyboardMarkup nextKeyboard(InOrder sent, String expectedText) {
+    private void stubEditor() {
+        when(sender.sendTextWithResult(eq(CHAT_ID), anyString(), any(InlineKeyboardMarkup.class))).thenReturn(new SentMessageInfo(EDITOR_ID, null));
+        when(sender.editText(eq(CHAT_ID), eq(EDITOR_ID), anyString(), any(InlineKeyboardMarkup.class))).thenReturn(true);
+    }
+
+    private InlineKeyboardMarkup openedEditor(InOrder sent) {
         ArgumentCaptor<InlineKeyboardMarkup> keys = ArgumentCaptor.forClass(InlineKeyboardMarkup.class);
-        sent.verify(sender).editText(eq(CHAT_ID), eq(MENU_ID), expectedText == null ? anyString() : eq(expectedText), keys.capture());
+        sent.verify(sender).sendTextWithResult(eq(CHAT_ID), anyString(), keys.capture());
+        return keys.getValue();
+    }
+
+    private InlineKeyboardMarkup nextKeyboard(InOrder sent, String expectedText) {
+        return editedKeyboard(sent, MENU_ID, expectedText);
+    }
+
+    private InlineKeyboardMarkup editedKeyboard(InOrder sent, int messageId, String expectedText) {
+        ArgumentCaptor<InlineKeyboardMarkup> keys = ArgumentCaptor.forClass(InlineKeyboardMarkup.class);
+        sent.verify(sender).editText(eq(CHAT_ID), eq(messageId), expectedText == null ? anyString() : eq(expectedText), keys.capture());
         return keys.getValue();
     }
 

@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import su.msk.nlx2.challengebot.model.Exercise;
 import su.msk.nlx2.challengebot.model.ExerciseType;
 import su.msk.nlx2.challengebot.model.TgUser;
+import su.msk.nlx2.challengebot.model.message.ExerciseEditState.CatalogPosition;
 import su.msk.nlx2.challengebot.model.type.RepsUnit;
 import su.msk.nlx2.challengebot.repository.ExerciseRepository;
 import su.msk.nlx2.challengebot.service.BotMessages;
@@ -75,29 +76,39 @@ public class ExerciseCatalogBrowser {
     }
 
     public void showCard(long chatId, TgUser user, int exerciseId, String type, int page) {
-        Exercise exercise = exerciseRepository.findById(exerciseId).filter(value -> isVisible(value, user)).orElse(null);
-        Locale locale = user.getLocale();
+        showCard(chatId, user.getLocale(), user.isAdmin(), exerciseId, new CatalogPosition(type, page), true);
+    }
+
+    void refreshCard(long chatId, Locale locale, int exerciseId, CatalogPosition position, boolean videoChanged) {
+        if (videoChanged) {
+            screen.clearVideo(chatId);
+        }
+        showCard(chatId, locale, true, exerciseId, position, videoChanged);
+    }
+
+    private void showCard(long chatId, Locale locale, boolean admin, int exerciseId, CatalogPosition position, boolean showVideo) {
+        Exercise exercise = exerciseRepository.findById(exerciseId).filter(value -> isVisible(value, admin)).orElse(null);
         if (exercise == null) {
             screen.clearVideo(chatId);
             screen.show(
                     chatId,
                     botMessages.text(locale, "catalog.not_found"),
-                    keyboardFactory.card(locale, false, exerciseId, type, page)
+                    keyboardFactory.card(locale, false, exerciseId, position.type(), position.page())
             );
             return;
         }
         boolean hasVideo = hasText(exercise.getFileId()) || hasText(exercise.getVideoPath());
         String unavailable = botMessages.text(locale, "catalog.video_unavailable");
-        if (hasVideo) {
-            exerciseRepository.cacheVideoFileId(exercise, screen.showVideo(chatId, exercise, unavailable));
-        } else {
+        if (!hasVideo) {
             screen.clearVideo(chatId);
+        } else if (showVideo) {
+            exerciseRepository.cacheVideoFileId(exercise, screen.showVideo(chatId, exercise, unavailable));
         }
-        String text = cardText(exercise, locale, user.isAdmin());
+        String text = cardText(exercise, locale, admin);
         if (!hasVideo) {
             text += "\n" + unavailable;
         }
-        sendCardText(chatId, text, keyboardFactory.card(locale, user.isAdmin(), exerciseId, type, page));
+        sendCardText(chatId, text, keyboardFactory.card(locale, admin, exerciseId, position.type(), position.page()));
     }
 
     private String cardText(Exercise exercise, Locale locale, boolean admin) {
@@ -149,13 +160,13 @@ public class ExerciseCatalogBrowser {
 
     private List<Exercise> visibleExercises(TgUser user) {
         return exerciseRepository.findAll().stream()
-                .filter(exercise -> isVisible(exercise, user))
+                .filter(exercise -> isVisible(exercise, user.isAdmin()))
                 .sorted(Comparator.comparing(Exercise::getName, String.CASE_INSENSITIVE_ORDER).thenComparing(Exercise::getId))
                 .toList();
     }
 
-    private boolean isVisible(Exercise exercise, TgUser user) {
-        return user.isAdmin() || Boolean.TRUE.equals(exercise.getEnabled());
+    private boolean isVisible(Exercise exercise, boolean admin) {
+        return admin || Boolean.TRUE.equals(exercise.getEnabled());
     }
 
     private List<String> typeNames(List<Exercise> exercises) {

@@ -1,9 +1,9 @@
 package su.msk.nlx2.challengebot.service.bot;
 
 import com.pengrad.telegrambot.TelegramBot;
+import com.pengrad.telegrambot.model.request.ForceReply;
 import com.pengrad.telegrambot.model.request.InlineKeyboardButton;
 import com.pengrad.telegrambot.model.request.InlineKeyboardMarkup;
-import com.pengrad.telegrambot.model.request.Keyboard;
 import com.pengrad.telegrambot.model.request.ReplyKeyboardMarkup;
 import com.pengrad.telegrambot.model.request.ReplyKeyboardRemove;
 import com.pengrad.telegrambot.utility.BotUtils;
@@ -22,6 +22,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import su.msk.nlx2.challengebot.model.TgUser;
+import su.msk.nlx2.challengebot.model.bot.SentMessageInfo;
 import su.msk.nlx2.challengebot.model.type.ChallengeJoinStatus;
 import su.msk.nlx2.challengebot.service.ChallengeParticipationService;
 import su.msk.nlx2.challengebot.service.DailyRunner;
@@ -39,10 +40,15 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 // Проходит путь от Telegram update до SQLite с реальной маршрутизацией и локализацией кнопок.
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
 class CatalogTelegramFlowTest {
+    private static final int CATALOG_MESSAGE_ID = 2;
+    private static final int EDITOR_MESSAGE_ID = 3;
+    private static final int PROMPT_MESSAGE_ID = 4;
+    private static final int VIDEO_MESSAGE_ID = 5;
     private static final String PULL_UPS_PROMPT = "прямо сейчас прыгни на ближайший турник и подтягивайся, "
             + "пока не сможешь выжать больше ни одного раза. После этого напиши мне количество";
     private static final String PUSH_UPS_PROMPT = "прямо сейчас прими упор лёжа и отжимайся, "
@@ -60,6 +66,7 @@ class CatalogTelegramFlowTest {
     @MockitoBean private MessageSender sender;
 
     private InlineKeyboardMarkup keyboard;
+    private int keyboardMessageId = CATALOG_MESSAGE_ID;
 
     @DynamicPropertySource
     static void databaseProperties(DynamicPropertyRegistry registry) {
@@ -67,12 +74,21 @@ class CatalogTelegramFlowTest {
         registry.add("challenge.bot.token", () -> "");
     }
 
-    // Участник открывает карточку. Администратор выключает упражнение на том же экране, и участнику карточка становится недоступна.
+    // Администратор сохраняет описание из отдельного редактора. Исходная карточка обновляется, её видео остаётся.
+    // Редактор можно снова открыть с карточки и выключить упражнение, после чего участник не сможет его открыть.
     @Test
     void browsesAndChangesAvailabilityThroughTelegramButtons() {
         jdbc.update("INSERT INTO tg_user(tg_id, max_pull_ups, max_push_ups, role) VALUES (41, 5, 12, 'USER'), (42, 10, 20, 'ADMIN')");
-        jdbc.update("INSERT INTO exercise(id, name, base_reps) VALUES (71, 'Тестовое движение', 8)");
+        jdbc.update("INSERT INTO exercise(id, name, base_reps, file_id) VALUES (71, 'Тестовое движение', 8, 'catalog-video')");
         captureInlineKeyboard();
+        when(sender.sendVideo(eq(41L), any(), anyString(), anyString())).thenReturn(new SentMessageInfo(6, "catalog-video"));
+        when(sender.sendVideo(eq(42L), any(), anyString(), anyString())).thenReturn(new SentMessageInfo(VIDEO_MESSAGE_ID, "catalog-video"));
+        doAnswer(call -> {
+            keyboard = call.getArgument(2);
+            keyboardMessageId = EDITOR_MESSAGE_ID;
+            return new SentMessageInfo(EDITOR_MESSAGE_ID, null);
+        }).when(sender).sendTextWithResult(eq(42L), anyString(), any(InlineKeyboardMarkup.class));
+        when(sender.sendTextWithResult(eq(42L), anyString(), any(ForceReply.class))).thenReturn(new SentMessageInfo(PROMPT_MESSAGE_ID, null));
 
         start(41);
         click(41, button("Каталог упражнений"));
@@ -83,12 +99,31 @@ class CatalogTelegramFlowTest {
         start(42);
         click(42, button("Каталог упражнений"));
         click(42, button("Тестовое движение"));
+        String editCard = button("Изменить");
+        // Кнопка открытия принадлежит карточке. Действия редактора принимаются только из редактора.
+        click(42, editCard, EDITOR_MESSAGE_ID, 42, "private");
+        verify(sender, never()).sendTextWithResult(eq(42L), anyString(), any(InlineKeyboardMarkup.class));
+        click(42, editCard);
+        String editComment = button("Описание");
+        click(42, editComment, CATALOG_MESSAGE_ID, 42, "private");
+        verify(sender, never()).sendTextWithResult(eq(42L), anyString(), any(ForceReply.class));
+        click(42, editComment);
+        verify(sender, times(2)).editText(eq(42L), eq(CATALOG_MESSAGE_ID), anyString(), any(InlineKeyboardMarkup.class));
+        message(42, "Новое описание", PROMPT_MESSAGE_ID);
+        assertThat(jdbc.queryForObject("SELECT comment FROM exercise WHERE id = 71", String.class)).isEqualTo("Новое описание");
+        verify(sender).editText(eq(42L), eq(CATALOG_MESSAGE_ID), contains("Новое описание"), any(InlineKeyboardMarkup.class));
+        verify(sender).deleteMessage(42L, EDITOR_MESSAGE_ID);
+        verify(sender).deleteMessage(42L, PROMPT_MESSAGE_ID);
+        verify(sender, times(2)).deleteMessage(eq(42L), anyInt());
+        verify(sender).sendVideo(eq(42L), any(), anyString(), anyString());
+        assertThat(keyboardMessageId).isEqualTo(CATALOG_MESSAGE_ID);
+
         click(42, button("Изменить"));
         click(42, callbackEnding(":enabled"));
         click(42, callbackEnding(":false"));
         assertThat(jdbc.queryForObject("SELECT enabled FROM exercise WHERE id = 71", Boolean.class)).isFalse();
-        verify(sender, times(5)).editText(eq(42L), eq(2), anyString(), any(InlineKeyboardMarkup.class));
-        verify(sender, never()).sendTextWithResult(eq(42L), anyString(), any(Keyboard.class));
+        verify(sender, times(2)).sendTextWithResult(eq(42L), anyString(), any(InlineKeyboardMarkup.class));
+        verify(sender).sendVideo(eq(42L), any(), anyString(), anyString());
         click(41, oldCard);
         assertThat(buttonLabels()).containsExactly("К списку");
         click(41, button("К списку"));
@@ -265,10 +300,12 @@ class CatalogTelegramFlowTest {
     private void captureInlineKeyboard() {
         doAnswer(call -> {
             keyboard = call.getArgument(2);
+            keyboardMessageId = CATALOG_MESSAGE_ID;
             return null;
         }).when(sender).sendText(anyLong(), anyString(), any(InlineKeyboardMarkup.class));
         doAnswer(call -> {
             keyboard = call.getArgument(3);
+            keyboardMessageId = call.getArgument(1);
             return true;
         }).when(sender).editText(anyLong(), anyInt(), anyString(), any(InlineKeyboardMarkup.class));
     }
@@ -278,10 +315,15 @@ class CatalogTelegramFlowTest {
     }
 
     private void message(int user, String text) {
+        message(user, text, null);
+    }
+
+    private void message(int user, String text, Integer replyToMessageId) {
+        String reply = replyToMessageId == null ? "" : ",\"reply_to_message\":{\"message_id\":" + replyToMessageId + "}";
         String json = """
                 {"update_id":1,"message":{"message_id":1,"date":1,"from":{"id":%d,"first_name":"Demo"},
-                "chat":{"id":%d,"type":"private"},"text":%s}}
-                """.formatted(user, user, BotUtils.toJson(text));
+                "chat":{"id":%d,"type":"private"},"text":%s%s}}
+                """.formatted(user, user, BotUtils.toJson(text), reply);
         updates.process(List.of(BotUtils.parseUpdate(json)));
     }
 
@@ -290,10 +332,14 @@ class CatalogTelegramFlowTest {
     }
 
     private void click(int user, String callback, long chatId, String chatType) {
+        click(user, callback, keyboardMessageId, chatId, chatType);
+    }
+
+    private void click(int user, String callback, int messageId, long chatId, String chatType) {
         String json = """
                 {"update_id":2,"callback_query":{"id":"a","from":{"id":%d,"first_name":"Demo"},"data":%s,
-                "message":{"message_id":2,"date":1,"chat":{"id":%d,"type":"%s"}}}}
-                """.formatted(user, BotUtils.toJson(callback), chatId, chatType);
+                "message":{"message_id":%d,"date":1,"chat":{"id":%d,"type":"%s"}}}}
+                """.formatted(user, BotUtils.toJson(callback), messageId, chatId, chatType);
         updates.process(List.of(BotUtils.parseUpdate(json)));
     }
 

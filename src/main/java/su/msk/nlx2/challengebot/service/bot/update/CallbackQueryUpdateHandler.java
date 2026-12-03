@@ -73,16 +73,22 @@ public class CallbackQueryUpdateHandler {
         }
         if (data.startsWith("xed:")) {
             bot.execute(new AnswerCallbackQuery(callbackQuery.id()));
-            if (user.isAdmin() && privateChatId != null && privateChatId.equals(user.getTgId())
-                    && catalogScreen.open(privateChatId, callbackQuery.maybeInaccessibleMessage().messageId())) {
-                exerciseCatalogEditor.handle(privateChatId, user, data);
+            if (user.isAdmin() && privateChatId != null && privateChatId.equals(user.getTgId())) {
+                Integer messageId = callbackQuery.maybeInaccessibleMessage().messageId();
+                boolean current = data.startsWith("xed:open:")
+                        ? catalogScreen.open(privateChatId, messageId)
+                        : catalogScreen.isEditorMessage(privateChatId, messageId);
+                if (current) {
+                    exerciseCatalogEditor.handle(privateChatId, user, data);
+                }
             }
             return;
         }
         if (data.startsWith(ExerciseCatalogKeyboardFactory.PREFIX)) {
             bot.execute(new AnswerCallbackQuery(callbackQuery.id()));
             if (privateChatId != null && privateChatId.equals(user.getTgId())) {
-                boolean currentScreen = catalogScreen.open(privateChatId, callbackQuery.maybeInaccessibleMessage().messageId());
+                Integer messageId = callbackQuery.maybeInaccessibleMessage().messageId();
+                boolean currentScreen = catalogScreen.open(privateChatId, messageId) || catalogScreen.isEditorMessage(privateChatId, messageId);
                 if (currentScreen || ExerciseCatalogKeyboardFactory.OPEN.equals(data)) {
                     exerciseCatalogActionHandler.handle(privateChatId, user, data);
                 }

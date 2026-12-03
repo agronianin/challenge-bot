@@ -48,7 +48,6 @@ public class DailyRunner {
     private final ProgramParticipantRepository programParticipantRepository;
     private final ProgramDayMessageRepository programDayMessageRepository;
     private final ExerciseSelector exerciseSelector;
-    private final RepsCalculator repsCalculator;
     private final ExerciseFeedbackService exerciseFeedbackService;
     private final PersonalExerciseSender personalExerciseSender;
     private final MessageSender messageSender;
@@ -176,7 +175,6 @@ public class DailyRunner {
         DayExercise dayExercise = new DayExercise();
         dayExercise.setProgramDay(day);
         dayExercise.setExercise(exercise);
-        dayExercise.setReps(repsCalculator.calculateProgramReps(exercise, day));
         return dayExercise;
     }
 

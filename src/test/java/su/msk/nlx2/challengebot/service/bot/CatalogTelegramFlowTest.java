@@ -225,9 +225,12 @@ class CatalogTelegramFlowTest {
                 INSERT INTO program (id, chat_tg_id, days_total, start_date, post_time, timezone, status, rest_day_frequency)
                 VALUES (87, -87, 6, date(?, '-3 day'), '08:00', 'UTC', 'ACTIVE', 4)
                 """, today);
-        jdbc.update("INSERT INTO program_day (id, program_id, day_index, date, status) VALUES (88, 87, 4, ?, 'published')", today);
+        jdbc.update("""
+                INSERT INTO program_day (id, program_id, day_index, date, status, load_coefficient)
+                VALUES (88, 87, 4, ?, 'published', '1.157625')
+                """, today);
         jdbc.update("INSERT INTO program_participant (program_id, user_id, joined_at, active) VALUES (87, 84, CURRENT_TIMESTAMP, 1)");
-        jdbc.update("INSERT INTO day_exercise (id, program_day_id, exercise_id, reps) VALUES (89, 88, 86, 120)");
+        jdbc.update("INSERT INTO day_exercise (id, program_day_id, exercise_id, reps) VALUES (89, 88, 86, 0)");
         TgUser participant = users.getRequiredByTgId(84L);
         Locale locale = Locale.forLanguageTag("ru");
         captureInlineKeyboard();
@@ -237,17 +240,20 @@ class CatalogTelegramFlowTest {
         }).when(sender).sendVideo(eq(84L), any(), anyString(), anyString(), any(InlineKeyboardMarkup.class));
 
         assertThat(daily.sendCurrentPublishedDayToUser(87, participant, locale)).isTrue();
-        verify(sender).sendVideo(eq(84L), any(), contains("Количество: 120"), anyString(), any(InlineKeyboardMarkup.class));
+        verify(sender).sendVideo(eq(84L), any(), contains("Количество: 116"), anyString(), any(InlineKeyboardMarkup.class));
 
         jdbc.update("UPDATE program_day SET date = date(?, '-2 day') WHERE id = 88", today);
-        jdbc.update("INSERT INTO program_day (id, program_id, day_index, date, status) VALUES (90, 87, 6, ?, 'published')", today);
-        jdbc.update("INSERT INTO day_exercise (id, program_day_id, exercise_id, reps) VALUES (91, 90, 86, 110)");
+        jdbc.update("""
+                INSERT INTO program_day (id, program_id, day_index, date, status, load_coefficient)
+                VALUES (90, 87, 6, ?, 'published', '1.057625')
+                """, today);
+        jdbc.update("INSERT INTO day_exercise (id, program_day_id, exercise_id, reps) VALUES (91, 90, 86, 0)");
         assertThat(daily.sendCurrentPublishedDayToUser(87, participant, locale)).isTrue();
-        verify(sender).sendVideo(eq(84L), any(), contains("Количество: 110"), anyString(), any(InlineKeyboardMarkup.class));
+        verify(sender).sendVideo(eq(84L), any(), contains("Количество: 106"), anyString(), any(InlineKeyboardMarkup.class));
         click(84, button("Очень тяжело"));
         click(84, button("Нет"));
         click(84, button("Попробовать: Простое движение"));
-        verify(sender).sendVideo(eq(84L), any(), contains("Количество: 88"), anyString(), any(InlineKeyboardMarkup.class));
+        verify(sender).sendVideo(eq(84L), any(), contains("Количество: 85"), anyString(), any(InlineKeyboardMarkup.class));
     }
 
     private void assertMaxima(long tgId, Integer pullUps, Integer pushUps) {

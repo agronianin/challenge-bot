@@ -6,6 +6,7 @@
         <result property="dayIndex" column="day_index"/>
         <result property="date" column="date" typeHandler="su.msk.nlx2.challengebot.repository.type.SqliteTemporalTypeHandler$Date"/>
         <result property="status" column="status"/>
+        <result property="loadCoefficient" column="load_coefficient"/>
         <association property="program" column="program_id"
                      select="su.msk.nlx2.challengebot.repository.ProgramRepository.findById" fetchType="eager"/>
     </resultMap>
@@ -33,8 +34,11 @@
     </select>
 
     <insert id="insert" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
-        INSERT INTO program_day (day_index, date, status, program_id)
-        VALUES (#{dayIndex}, #{date,typeHandler=su.msk.nlx2.challengebot.repository.type.SqliteTemporalTypeHandler$Date}, #{status}, #{program.id})
+        INSERT INTO program_day (day_index, date, status, program_id, load_coefficient)
+        VALUES (
+            #{dayIndex}, #{date,typeHandler=su.msk.nlx2.challengebot.repository.type.SqliteTemporalTypeHandler$Date},
+            #{status}, #{program.id}, #{loadCoefficient}
+        )
     </insert>
 
     <update id="update">
@@ -42,7 +46,8 @@
         SET day_index = #{dayIndex},
             date = #{date,typeHandler=su.msk.nlx2.challengebot.repository.type.SqliteTemporalTypeHandler$Date},
             status = #{status},
-            program_id = #{program.id}
+            program_id = #{program.id},
+            load_coefficient = #{loadCoefficient}
         WHERE id = #{id}
     </update>
 

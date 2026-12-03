@@ -1,5 +1,6 @@
 package su.msk.nlx2.challengebot.service.bot.message;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
@@ -30,6 +31,15 @@ public final class MessageParsingUtils {
         } catch (NumberFormatException e) {
             return null;
         }
+    }
+
+    public static BigDecimal parsePercent(String text) {
+        String value = text == null ? "" : text.strip();
+        if (!value.matches("[0-9]{1,3}(?:[.,][0-9]{1,2})?")) {
+            return null;
+        }
+        BigDecimal percent = new BigDecimal(value.replace(',', '.'));
+        return percent.compareTo(BigDecimal.valueOf(100)) <= 0 ? percent : null;
     }
 
     public static LocalDate parseDate(String text) {

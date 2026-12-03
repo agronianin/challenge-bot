@@ -3,7 +3,6 @@
 <mapper namespace="su.msk.nlx2.challengebot.repository.DayExerciseRepository">
     <resultMap id="dayExercise" type="su.msk.nlx2.challengebot.model.DayExercise" autoMapping="false">
         <id property="id" column="id"/>
-        <result property="reps" column="reps"/>
         <association property="programDay" column="program_day_id"
                      select="su.msk.nlx2.challengebot.repository.ProgramDayRepository.findById" fetchType="eager"/>
         <association property="exercise" column="exercise_id"
@@ -36,8 +35,9 @@
     </select>
 
     <insert id="insert" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
+        <!-- Колонка reps обязательна в прежней схеме. Личная нагрузка рассчитывается при отправке. -->
         INSERT INTO day_exercise (reps, program_day_id, exercise_id)
-        VALUES (#{reps}, #{programDay.id}, #{exercise.id})
+        VALUES (0, #{programDay.id}, #{exercise.id})
     </insert>
 
     <delete id="deleteByProgramDay_Program_Id">

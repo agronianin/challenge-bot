@@ -126,7 +126,7 @@ class ExercisePreferenceMigrationTest {
         createV2();
         try (HikariDataSource pool = open(url())) {
             JdbcTemplate db = new JdbcTemplate(pool);
-            assertThat(db.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(3);
+            assertThat(db.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(4);
             assertThat(db.queryForObject("SELECT count(*) FROM day_exercise", Integer.class)).isEqualTo(3);
             try (SqlSession session = openMapper(pool)) {
                 ExercisePreferenceRepository preferences = session.getMapper(ExercisePreferenceRepository.class);
@@ -171,7 +171,7 @@ class ExercisePreferenceMigrationTest {
     }
 
     private void insertFixtures(JdbcTemplate db) {
-        // Убираем стартовые варианты из чистой V3, чтобы использовать те же ID, что и при обновлении V2.
+        // Убираем стартовые варианты, чтобы использовать те же ID, что и при обновлении V2.
         db.update("DELETE FROM exercise_type_link");
         db.update("DELETE FROM exercise");
         db.update("INSERT INTO tg_user (id, tg_id) VALUES (1, 10), (2, 20)");

@@ -9,6 +9,7 @@ import com.pengrad.telegrambot.model.request.InlineKeyboardMarkup;
 import com.pengrad.telegrambot.model.request.Keyboard;
 import com.pengrad.telegrambot.utility.BotUtils;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -97,8 +98,10 @@ import su.msk.nlx2.challengebot.service.bot.keyboard.UserKeyboardFactory;
 import su.msk.nlx2.challengebot.service.bot.message.MessageHandlerContext;
 import su.msk.nlx2.challengebot.service.bot.message.MessageHandlerProvider;
 import su.msk.nlx2.challengebot.service.bot.message.admin.AdminAwaitConfirmationMessageHandler;
+import su.msk.nlx2.challengebot.service.bot.message.admin.AdminAwaitDailyGrowthMessageHandler;
 import su.msk.nlx2.challengebot.service.bot.message.admin.AdminAwaitDifficultyMessageHandler;
 import su.msk.nlx2.challengebot.service.bot.message.admin.AdminAwaitRestDayFrequencyMessageHandler;
+import su.msk.nlx2.challengebot.service.bot.message.admin.AdminAwaitRestRollbackMessageHandler;
 import su.msk.nlx2.challengebot.service.bot.message.admin.AdminAwaitTimezoneMessageHandler;
 import su.msk.nlx2.challengebot.service.bot.message.admin.AdminAwaitTypesPerDayMessageHandler;
 import su.msk.nlx2.challengebot.service.bot.message.admin.ChallengeSummaryBuilder;
@@ -297,7 +300,7 @@ class SqliteChallengeIntegrationTest {
         }
         assertPublished(day, 11, 12, 13);
         assertThat(dayExercises.findByProgramDay_IdOrderById(day.getId())).singleElement().satisfies(link -> {
-            assertThat(link.getReps()).isEqualTo(11);
+            assertThat(link.getProgramDay().getLoadCoefficient()).isEqualByComparingTo("1");
             assertThat(link.getExercise().getTypes()).extracting(ExerciseType::getName).containsExactly(TYPE_NAME);
             assertThat(link.getExercise().getFileId()).isEqualTo("telegram-file");
         });
@@ -371,7 +374,6 @@ class SqliteChallengeIntegrationTest {
         DayExercise trainingExercise = new DayExercise();
         trainingExercise.setProgramDay(trainingDay);
         trainingExercise.setExercise(exercises.findByName(EXERCISE_NAME).orElseThrow());
-        trainingExercise.setReps(10);
         dayExercises.save(trainingExercise);
         assertThat(completions.markCompleted(dayId, userId)).isZero();
         jdbc.update("UPDATE program_day SET status = 'published' WHERE id = ?", dayId);
@@ -703,6 +705,38 @@ class SqliteChallengeIntegrationTest {
         assertThat(exercises.findById(id).orElseThrow().getTypes()).extracting(ExerciseType::getName).containsExactly(another.getName());
     }
 
+    // Программа сохраняет проценты и коэффициенты двух циклов, включая отдых и первый день после него.
+    @Test
+    void createsProgramWithStoredLoadCoefficients() {
+        saveSelectionExercise("Pull-ups", "1");
+        saveSelectionExercise("Push-ups", "2");
+        saveSelectionExercise("Core", null);
+        saveSelectionExercise("Legs", null);
+        ConversationSession session = new ConversationSession();
+        session.setChatTgId(GROUP_CHAT);
+        session.setChatTitle("Training group");
+        session.setDaysTotal(7);
+        session.setStartDate(LocalDate.now(ZoneOffset.UTC).plusDays(1));
+        session.setPostTime("09:00");
+        session.setTimezone("UTC");
+        session.setTypesPerDay(2);
+        session.setRestDayFrequency(2);
+        session.setDailyGrowthPercent(BigDecimal.TEN);
+        session.setRestRollbackPercent(BigDecimal.valueOf(35));
+
+        Program created = challengeAdmin.createProgram(session).orElseThrow();
+        Program saved = programs.findById(created.getId()).orElseThrow();
+        assertThat(saved.getDailyGrowthPercent()).isEqualByComparingTo("10");
+        assertThat(saved.getRestRollbackPercent()).isEqualByComparingTo("35");
+        // На третьем и шестом днях отдых вычитает 0,07. Следующая тренировка сохраняет этот коэффициент.
+        List<String> expectedCoefficients = List.of("1", "1.1", "1.03", "1.03", "1.133", "1.063", "1.063");
+        for (int i = 0; i < expectedCoefficients.size(); i++) {
+            LocalDate date = saved.getStartDate().plusDays(i);
+            ProgramDay day = days.findByProgram_IdAndDate(saved.getId(), date).orElseThrow();
+            assertThat(day.getLoadCoefficient()).as("day %s", i + 1).isEqualByComparingTo(expectedCoefficients.get(i));
+        }
+    }
+
     // Новый челлендж сохраняет уровень и три слота при полном каталоге.
     @Test
     void createsProgramWithSelectedDifficultyAndThreeExercises() {
@@ -739,7 +773,6 @@ class SqliteChallengeIntegrationTest {
             DayExercise entry = new DayExercise();
             entry.setProgramDay(day);
             entry.setExercise(exercise);
-            entry.setReps(10);
             dayExercises.save(entry);
         }
         assertThat(dayExercises.findPriorExercises(saved.getId(), 1)).isEmpty();
@@ -748,9 +781,9 @@ class SqliteChallengeIntegrationTest {
         conversations.clear(FIRST_USER);
     }
 
-    // После выбора часового пояса диалог показывает уровни 1–5 и сохраняет подтверждённую программу.
+    // Мастер предлагает стандартные проценты, проверяет ввод и сохраняет подтверждённые настройки программы.
     @Test
-    void createsProgramThroughAdminDifficultyConversation() {
+    void createsProgramThroughAdminConversation() {
         saveSelectionExercise("Pull-ups", "1");
         saveSelectionExercise("Push-ups", "2");
         saveSelectionExercise("Core", null);
@@ -779,10 +812,29 @@ class SqliteChallengeIntegrationTest {
         assertThat(session.getStep()).isEqualTo(ConversationStep.CREATE_CHALLENGE_AWAIT_TYPES_PER_DAY);
         submitAdminMessage(session, "2");
         submitAdminMessage(session, "0");
+        assertThat(session.getStep()).isEqualTo(ConversationStep.CREATE_CHALLENGE_AWAIT_DAILY_GROWTH);
+        verify(telegram).sendText(eq(FIRST_USER), argThat(text -> text.startsWith("Increase per training day")), keyboard.capture());
+        rows = BotUtils.GSON.toJsonTree(keyboard.getValue()).getAsJsonObject().getAsJsonArray("keyboard");
+        assertThat(rows.get(0).getAsJsonArray().get(0).getAsJsonObject().get("text").getAsString()).isEqualTo("5");
+
+        // Ошибочный ввод не продвигает диалог и не позволяет подтвердить программу раньше времени.
+        for (String invalid : List.of("-1", "100.01", "5.123", "5e0", "Create challenge")) {
+            submitAdminMessage(session, invalid);
+            assertThat(session.getStep()).isEqualTo(ConversationStep.CREATE_CHALLENGE_AWAIT_DAILY_GROWTH);
+        }
+        submitAdminMessage(session, "7,25");
+        assertThat(session.getStep()).isEqualTo(ConversationStep.CREATE_CHALLENGE_AWAIT_REST_ROLLBACK);
+        verify(telegram).sendText(eq(FIRST_USER), argThat(text -> text.startsWith("Rollback after a rest day")), keyboard.capture());
+        rows = BotUtils.GSON.toJsonTree(keyboard.getValue()).getAsJsonObject().getAsJsonArray("keyboard");
+        assertThat(rows.get(0).getAsJsonArray().get(0).getAsJsonObject().get("text").getAsString()).isEqualTo("50");
+        submitAdminMessage(session, "101");
+        assertThat(session.getStep()).isEqualTo(ConversationStep.CREATE_CHALLENGE_AWAIT_REST_ROLLBACK);
+        submitAdminMessage(session, "62.50");
         assertThat(session.getStep()).isEqualTo(ConversationStep.CREATE_CHALLENGE_AWAIT_CONFIRMATION);
         verify(telegram).sendText(
                 eq(FIRST_USER),
-                argThat(text -> text.contains("Difficulty: 5") && text.contains("Exercises per day: 3")),
+                argThat(text -> text.contains("Difficulty: 5") && text.contains("Exercises per day: 3")
+                        && text.contains("Increase per training day (%): 7.25") && text.contains("Rollback after a rest day (%): 62.5")),
                 any(Keyboard.class)
         );
         submitAdminMessage(session, "Create challenge");
@@ -792,6 +844,8 @@ class SqliteChallengeIntegrationTest {
             assertThat(saved.getChat().getTgChatId()).isEqualTo(GROUP_CHAT);
             assertThat(saved.getDifficulty()).isEqualTo(5);
             assertThat(saved.getExercisesPerDay()).isEqualTo(3);
+            assertThat(saved.getDailyGrowthPercent()).isEqualByComparingTo("7.25");
+            assertThat(saved.getRestRollbackPercent()).isEqualByComparingTo("62.50");
         });
     }
 
@@ -908,7 +962,8 @@ class SqliteChallengeIntegrationTest {
             ExerciseCatalogEditor.class, ExerciseEditorKeyboard.class, CatalogScreen.class, ConversationService.class, ChallengeAdminService.class,
             AdminKeyboardFactory.class, UserKeyboardFactory.class, ChallengeSummaryBuilder.class, MessageHandlerProvider.class,
             AdminAwaitTimezoneMessageHandler.class, AdminAwaitDifficultyMessageHandler.class, AdminAwaitTypesPerDayMessageHandler.class,
-            AdminAwaitRestDayFrequencyMessageHandler.class, AdminAwaitConfirmationMessageHandler.class
+            AdminAwaitRestDayFrequencyMessageHandler.class, AdminAwaitDailyGrowthMessageHandler.class,
+            AdminAwaitRestRollbackMessageHandler.class, AdminAwaitConfirmationMessageHandler.class
     })
     static class TestConfiguration {
     }

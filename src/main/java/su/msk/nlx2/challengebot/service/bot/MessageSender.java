@@ -1,6 +1,7 @@
 package su.msk.nlx2.challengebot.service.bot;
 
 import com.pengrad.telegrambot.TelegramBot;
+import com.pengrad.telegrambot.model.request.InlineKeyboardMarkup;
 import com.pengrad.telegrambot.model.request.Keyboard;
 import com.pengrad.telegrambot.model.request.ParseMode;
 import com.pengrad.telegrambot.request.DeleteMessage;
@@ -45,23 +46,33 @@ public class MessageSender {
     }
 
     public SentMessageInfo sendVideo(long chatId, Exercise exercise, String caption, String fallback) {
+        return sendVideo(chatId, exercise, caption, fallback, null);
+    }
+
+    public SentMessageInfo sendVideo(long chatId, Exercise exercise, String caption, String fallback, InlineKeyboardMarkup keyboard) {
         if (exercise.getFileId() != null && !exercise.getFileId().isBlank()) {
-            SendResponse response = bot.execute(new SendVideo(chatId, exercise.getFileId()).caption(caption).parseMode(ParseMode.HTML));
+            SendResponse response = sendVideo(new SendVideo(chatId, exercise.getFileId()), caption, keyboard);
             if (response.isOk()) {
                 return toSentMessageInfo(response, exercise.getFileId());
             }
         }
 
         Optional<Path> videoFile = existingVideo(exercise.getVideoPath());
-        if (videoFile.isEmpty()) {
-            return sendTextWithResult(chatId, fallback);
+        if (videoFile.isPresent()) {
+            SendResponse response = sendVideo(new SendVideo(chatId, videoFile.get().toFile()), caption, keyboard);
+            if (response.isOk() && response.message() != null && response.message().video() != null) {
+                return toSentMessageInfo(response, response.message().video().fileId());
+            }
         }
+        return keyboard == null ? sendTextWithResult(chatId, fallback) : sendTextWithResult(chatId, fallback, keyboard);
+    }
 
-        SendResponse response = bot.execute(new SendVideo(chatId, videoFile.get().toFile()).caption(caption).parseMode(ParseMode.HTML));
-        if (response.isOk() && response.message() != null && response.message().video() != null) {
-            return toSentMessageInfo(response, response.message().video().fileId());
+    private SendResponse sendVideo(SendVideo request, String caption, InlineKeyboardMarkup keyboard) {
+        request.caption(caption).parseMode(ParseMode.HTML);
+        if (keyboard != null) {
+            request.replyMarkup(keyboard);
         }
-        return sendTextWithResult(chatId, fallback);
+        return bot.execute(request);
     }
 
     public static Optional<Path> existingVideo(String value) {

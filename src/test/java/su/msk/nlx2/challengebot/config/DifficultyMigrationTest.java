@@ -28,19 +28,19 @@ class DifficultyMigrationTest {
         String url = previousDatabase();
         try (HikariDataSource pool = open(url)) {
             JdbcTemplate db = new JdbcTemplate(pool);
-            assertThat(db.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(2);
+            assertThat(db.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(3);
             assertThat(db.queryForObject("SELECT max_pull_ups FROM tg_user", Integer.class)).isEqualTo(6);
             assertThat(db.queryForObject("SELECT max_push_ups FROM tg_user", Integer.class)).isNull();
-            assertThat(db.queryForObject("SELECT difficulty FROM exercise", Integer.class)).isEqualTo(3);
+            assertThat(db.queryForObject("SELECT difficulty FROM exercise WHERE id = 1", Integer.class)).isEqualTo(3);
             assertThat(db.queryForObject("SELECT difficulty FROM program", Integer.class)).isEqualTo(3);
             db.update("UPDATE tg_user SET max_push_ups = 0");
-            db.update("UPDATE exercise SET difficulty = 1");
+            db.update("UPDATE exercise SET difficulty = 1 WHERE id = 1");
             db.update("UPDATE program SET difficulty = 5");
         }
         try (HikariDataSource pool = open(url)) {
             JdbcTemplate db = new JdbcTemplate(pool);
             assertThat(db.queryForObject("SELECT max_push_ups FROM tg_user", Integer.class)).isZero();
-            assertThat(db.queryForObject("SELECT difficulty FROM exercise", Integer.class)).isOne();
+            assertThat(db.queryForObject("SELECT difficulty FROM exercise WHERE id = 1", Integer.class)).isOne();
             assertThat(db.queryForObject("SELECT difficulty FROM program", Integer.class)).isEqualTo(5);
             assertThat(db.queryForList("PRAGMA foreign_key_check")).isEmpty();
         }

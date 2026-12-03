@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -122,7 +123,8 @@ public class ExerciseCatalogBrowser {
                     "catalog.admin_details",
                     exercise.getId().toString(),
                     valueOrDash(exercise.getVideoPath()),
-                    valueOrDash(exercise.getFileId())
+                    valueOrDash(exercise.getFileId()),
+                    valueOrDash(Objects.toString(exercise.getAlternativeExerciseId(), null))
             );
         }
         return text;

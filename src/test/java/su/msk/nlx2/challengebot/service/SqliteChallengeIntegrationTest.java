@@ -83,12 +83,14 @@ import su.msk.nlx2.challengebot.repository.ProgramRepository;
 import su.msk.nlx2.challengebot.repository.UserRepository;
 import su.msk.nlx2.challengebot.service.bot.FirstAdminInvite;
 import su.msk.nlx2.challengebot.service.bot.MessageSender;
+import su.msk.nlx2.challengebot.service.bot.PersonalExerciseSender;
 import su.msk.nlx2.challengebot.service.bot.catalog.ExerciseCatalogBrowser;
 import su.msk.nlx2.challengebot.service.bot.catalog.ExerciseCatalogEditor;
 import su.msk.nlx2.challengebot.service.bot.conversation.ConversationService;
 import su.msk.nlx2.challengebot.service.bot.keyboard.AdminKeyboardFactory;
 import su.msk.nlx2.challengebot.service.bot.keyboard.ChallengeKeyboardFactory;
 import su.msk.nlx2.challengebot.service.bot.keyboard.ExerciseEditorKeyboard;
+import su.msk.nlx2.challengebot.service.bot.keyboard.ExerciseFeedbackKeyboard;
 import su.msk.nlx2.challengebot.service.bot.keyboard.UserKeyboardFactory;
 import su.msk.nlx2.challengebot.service.bot.message.MessageHandlerContext;
 import su.msk.nlx2.challengebot.service.bot.message.MessageHandlerProvider;
@@ -175,13 +177,12 @@ class SqliteChallengeIntegrationTest {
     static void databaseProperties(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", () -> "jdbc:sqlite:" + databaseDirectory.resolve("challenge-test.sqlite"));
         registry.add("challenge.bot.token", () -> "");
-        registry.add("challenge.bot.reps-round-mode", () -> "ceil");
     }
 
     @BeforeEach
     void clearFixtures() {
         for (String table : new String[] {
-                "completion", "program_day_message", "day_exercise", "program_participant", "program_day", "program", "chat",
+                "completion", "program_day_message", "exercise_preference", "day_exercise", "program_participant", "program_day", "program", "chat",
                 "user_reminder", "tg_user", "exercise_type_link", "exercise"
         }) {
             jdbc.update("DELETE FROM " + table);
@@ -255,7 +256,7 @@ class SqliteChallengeIntegrationTest {
             assertThat(releaseGroup.await(15, TimeUnit.SECONDS)).isTrue();
             return new SentMessageInfo(11, null);
         });
-        when(telegram.sendVideo(eq(FIRST_USER), any(), anyString())).thenAnswer(invocation -> {
+        when(telegram.sendVideo(eq(FIRST_USER), any(), anyString(), anyString(), any())).thenAnswer(invocation -> {
             personalStarted.countDown();
             assertThat(releasePersonal.await(15, TimeUnit.SECONDS)).isTrue();
             throw new IllegalStateException("Имитация ошибки Telegram при личной отправке");
@@ -292,7 +293,8 @@ class SqliteChallengeIntegrationTest {
         });
         verify(telegram, times(1)).sendTextWithResult(eq(GROUP_CHAT), anyString());
         verify(telegram, times(1)).sendTextWithResult(eq(GROUP_CHAT), anyString(), any(Keyboard.class));
-        verify(telegram, times(51)).sendVideo(anyLong(), any(), anyString());
+        verify(telegram, times(1)).sendVideo(eq(GROUP_CHAT), any(), anyString());
+        verify(telegram, times(50)).sendVideo(anyLong(), any(), anyString(), anyString(), any());
         for (long telegramId = FIRST_USER; telegramId < FIRST_USER + 50; telegramId++) {
             verify(telegram).sendText(
                     eq(telegramId),
@@ -300,9 +302,16 @@ class SqliteChallengeIntegrationTest {
                     argThat(markup -> markup instanceof InlineKeyboardMarkup inline
                             && ("complete_day:" + day.getId()).equals(inline.inlineKeyboard()[0][0].callbackData()))
             );
-            verify(telegram).sendVideo(eq(telegramId), any(), eq("<b>" + EXERCISE_NAME + "</b>\nCount: 6 reps"));
+            String caption = "<b>" + EXERCISE_NAME + "</b>\nCount: 3 reps";
+            verify(telegram).sendVideo(
+                    eq(telegramId),
+                    any(),
+                    eq(caption),
+                    eq(caption),
+                    argThat(markup -> markup != null && markup.inlineKeyboard()[0][0].callbackData().endsWith(":very_easy"))
+            );
         }
-        verify(telegram, never()).sendVideo(eq(INACTIVE_USER), any(), anyString());
+        verify(telegram, never()).sendVideo(eq(INACTIVE_USER), any(), anyString(), anyString(), any());
     }
 
     // Если Telegram отклонил сообщение группы, повтор очищает частичную публикацию и использует сохранённое задание.
@@ -319,7 +328,7 @@ class SqliteChallengeIntegrationTest {
         assertThat(days.findById(day.getId()).orElseThrow().getStatus()).isEqualTo("planned");
         assertThat(dayMessages.findByProgramDay_IdOrderById(day.getId())).extracting(message -> message.getMessageId()).containsExactly(10);
         Integer firstExerciseLink = dayExercises.findByProgramDay_IdOrderById(day.getId()).getFirst().getId();
-        verify(telegram, never()).sendVideo(eq(FIRST_USER), any(), anyString());
+        verify(telegram, never()).sendVideo(eq(FIRST_USER), any(), anyString(), anyString(), any());
         dailyRunner.publishDueDays();
         verify(telegram).deleteMessage(GROUP_CHAT, 10);
         assertPublished(day, 11, 12, 13);
@@ -552,6 +561,40 @@ class SqliteChallengeIntegrationTest {
         assertThat(exercises.findById(exercise.getId()).orElseThrow().getDifficulty()).isEqualTo(3);
         editor.handle(FIRST_USER, user, keyboard.getValue().inlineKeyboard()[0][4].callbackData());
         assertThat(exercises.findById(exercise.getId()).orElseThrow().getDifficulty()).isEqualTo(5);
+    }
+
+    // Редактор отклоняет ссылку на себя, сохраняет подходящую замену, а повторный CSV-импорт сохраняет эту связь.
+    @Test
+    void editsAndClearsAnEasierAlternative() throws IOException {
+        String header = "name,type_name,base_reps,is_static_reps,static_reps,difficulty\n";
+        Path csv = databaseDirectory.resolve("alternative-exercises.csv");
+        Files.writeString(csv, header + "Step-up,Legs,5,false,0,3\nLow step-up,Legs,3,false,0,1\n");
+        csvImporter.importExercises(csv);
+        Exercise source = exercises.findByName("Step-up").orElseThrow();
+        Exercise candidate = exercises.findByName("Low step-up").orElseThrow();
+        TgUser user = addUser(FIRST_USER);
+        user.setRole(UserRole.ADMIN);
+        user.setLocale(Locale.ENGLISH);
+        when(telegram.sendTextWithResult(eq(FIRST_USER), anyString(), any(ForceReply.class))).thenReturn(new SentMessageInfo(62, null));
+        editor.handle(FIRST_USER, user, "xed:open:" + source.getId());
+        ExerciseEditState menu = conversations.find(FIRST_USER).orElseThrow().getExerciseEdit();
+        editor.handle(FIRST_USER, user, "xed:" + menu.token() + ":alternative");
+        Message message = mock(Message.class);
+        Message reply = mock(Message.class);
+        when(message.replyToMessage()).thenReturn(reply);
+        when(reply.messageId()).thenReturn(62);
+        editor.handleInput(new MessageHandlerContext(FIRST_USER, FIRST_USER, message, source.getId().toString(), Locale.ENGLISH, true, false));
+        assertThat(exercises.findById(source.getId()).orElseThrow().getAlternativeExerciseId()).isNull();
+        editor.handleInput(new MessageHandlerContext(FIRST_USER, FIRST_USER, message, candidate.getId().toString(), Locale.ENGLISH, true, false));
+        assertThat(exercises.findById(source.getId()).orElseThrow().getAlternativeExerciseId()).isEqualTo(candidate.getId());
+        csvImporter.importExercises(csv);
+        assertThat(exercises.findById(source.getId()).orElseThrow().getAlternativeExerciseId()).isEqualTo(candidate.getId());
+
+        ExerciseEditState updatedMenu = conversations.find(FIRST_USER).orElseThrow().getExerciseEdit();
+        editor.handle(FIRST_USER, user, "xed:" + updatedMenu.token() + ":alternative");
+        ExerciseEditState field = conversations.find(FIRST_USER).orElseThrow().getExerciseEdit();
+        editor.handle(FIRST_USER, user, "xed:" + field.token() + ":clear");
+        assertThat(exercises.findById(source.getId()).orElseThrow().getAlternativeExerciseId()).isNull();
     }
 
     // Устаревший ответ и потеря роли не сохраняют видео. Корректная загрузка убирает прежний путь.
@@ -820,6 +863,7 @@ class SqliteChallengeIntegrationTest {
     @Import({
             SqliteConfiguration.class, LocalizationConfig.class, BotMessages.class, DailyRunner.class, ExerciseSelector.class,
             RepsCalculator.class, ChallengeKeyboardFactory.class, UserReminderService.class, UserService.class, CsvImporter.class,
+            ExerciseFeedbackService.class, ExerciseAlternativeService.class, PersonalExerciseSender.class, ExerciseFeedbackKeyboard.class,
             ExerciseCatalogEditor.class, ExerciseEditorKeyboard.class, ConversationService.class, ChallengeAdminService.class,
             AdminKeyboardFactory.class, UserKeyboardFactory.class, ChallengeSummaryBuilder.class, MessageHandlerProvider.class,
             AdminAwaitTimezoneMessageHandler.class, AdminAwaitDifficultyMessageHandler.class, AdminAwaitTypesPerDayMessageHandler.class,

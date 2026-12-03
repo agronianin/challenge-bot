@@ -16,6 +16,8 @@ public interface ExerciseRepository {
 
     Optional<Exercise> findByName(String name);
 
+    Optional<Exercise> findBySelectionGroup(String group);
+
     @Transactional
     default Exercise save(Exercise exercise) {
         if (exercise.getId() == null) {

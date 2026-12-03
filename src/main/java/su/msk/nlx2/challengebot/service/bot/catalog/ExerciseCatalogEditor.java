@@ -22,6 +22,7 @@ import su.msk.nlx2.challengebot.model.type.RepsUnit;
 import su.msk.nlx2.challengebot.repository.ExerciseRepository;
 import su.msk.nlx2.challengebot.repository.ExerciseTypeRepository;
 import su.msk.nlx2.challengebot.service.BotMessages;
+import su.msk.nlx2.challengebot.service.ExerciseAlternativeService;
 import su.msk.nlx2.challengebot.service.bot.MessageSender;
 import su.msk.nlx2.challengebot.service.bot.conversation.ConversationService;
 import su.msk.nlx2.challengebot.service.bot.keyboard.ExerciseEditorKeyboard;
@@ -38,6 +39,7 @@ public class ExerciseCatalogEditor {
     private final BotMessages messages;
     private final ExerciseEditorKeyboard keyboards;
     private final ExerciseCatalogBrowser browser;
+    private final ExerciseAlternativeService alternatives;
 
     public void handle(long chatId, TgUser user, String callbackData) {
         if (!user.isAdmin() || !Objects.equals(user.getTgId(), chatId)) {
@@ -133,6 +135,9 @@ public class ExerciseCatalogEditor {
     private void openField(long chatId, Locale locale, ConversationSession session, ExerciseEditState state, String action) {
         for (ExerciseEditField field : ExerciseEditField.values()) {
             if (field != ExerciseEditField.NEW_TYPE && field.key().equals(action)) {
+                if (field == ExerciseEditField.GROUP && Exercise.isBuiltInAlternativeGroup(state.exercise().normalizedSelectionGroup())) {
+                    return;
+                }
                 if (field == ExerciseEditField.TYPES) {
                     showTypes(chatId, locale, session, state.exercise(), state.catalogPosition(), types.findNames(), 0);
                 } else {
@@ -279,6 +284,10 @@ public class ExerciseCatalogEditor {
             return;
         }
         int id = exercise.getId();
+        if (field == ExerciseEditField.ALTERNATIVE) {
+            editAlternative(chatId, locale, state, (Integer) value);
+            return;
+        }
         int updated = switch (field) {
             case NEW_TYPE -> addNewType(id, (String) value);
             case VIDEO -> exercises.editVideo(exercise, (String) value, null);
@@ -297,7 +306,11 @@ public class ExerciseCatalogEditor {
                 yield value < 0 ? null : value;
             }
             case NAME -> shortText(text, 200);
-            case GROUP -> shortText(text, 100);
+            case GROUP -> Exercise.isBuiltInAlternativeGroup(text.trim()) ? null : shortText(text, 100);
+            case ALTERNATIVE -> {
+                int value = parseInteger(text.trim(), -1);
+                yield value > 0 ? value : null;
+            }
             case NEW_TYPE -> text.indexOf(';') < 0 && text.indexOf('|') < 0 ? shortText(text, 100) : null;
             // Оставляем место в подписи Telegram для названия и персональной нагрузки.
             case COMMENT -> text.length() <= 700 ? text : null;
@@ -321,6 +334,26 @@ public class ExerciseCatalogEditor {
             return exercises.addType(id, name);
         });
         return Objects.requireNonNull(updated);
+    }
+
+    private void editAlternative(long chatId, Locale locale, ExerciseEditState state, Integer candidateId) {
+        Exercise exercise = state.exercise();
+        Integer updated = transactions.execute(status -> {
+            Exercise source = exercises.findById(exercise.getId()).orElse(null);
+            if (source == null) {
+                return 0;
+            }
+            Exercise candidate = exercises.findById(candidateId).orElse(null);
+            if (candidate == null || !alternatives.isValidAlternative(source, candidate)) {
+                return null;
+            }
+            return exercises.editField(exercise.getId(), ExerciseEditField.ALTERNATIVE, exercise.getAlternativeExerciseId(), candidateId);
+        });
+        if (updated == null) {
+            notify(chatId, locale, "invalid.alternative");
+        } else {
+            finish(chatId, locale, state, updated);
+        }
     }
 
     private void finish(long chatId, Locale locale, ExerciseEditState state, int updated) {

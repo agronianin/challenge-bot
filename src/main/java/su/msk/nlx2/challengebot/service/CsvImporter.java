@@ -80,6 +80,12 @@ public class CsvImporter {
         boolean created = exercise.getId() == null;
         Boolean enabled = getOptionalBoolean(record, HEADER_ENABLED).orElse(created ? true : exercise.getEnabled());
         String selectionGroup = getOptionalValue(record, HEADER_SELECTION_GROUP);
+        String oldGroup = exercise.normalizedSelectionGroup();
+        if (Exercise.isBuiltInAlternativeGroup(oldGroup)) {
+            selectionGroup = oldGroup;
+        } else if (Exercise.isBuiltInAlternativeGroup(selectionGroup)) {
+            throw rowError(record, "Встроенные группы замен нельзя назначать через CSV.");
+        }
         String videoPath = getOptionalValue(record, HEADER_VIDEO_PATH);
         String comment = getOptionalValue(record, HEADER_COMMENT);
         String difficulty = getOptionalValue(record, HEADER_DIFFICULTY);

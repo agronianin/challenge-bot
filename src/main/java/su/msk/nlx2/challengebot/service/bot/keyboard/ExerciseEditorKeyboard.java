@@ -24,7 +24,8 @@ public class ExerciseEditorKeyboard {
     public InlineKeyboardMarkup menu(Locale locale, ExerciseEditState state) {
         InlineKeyboardMarkup keyboard = new InlineKeyboardMarkup();
         for (ExerciseEditField field : ExerciseEditField.values()) {
-            if (field != ExerciseEditField.NEW_TYPE) {
+            if (field != ExerciseEditField.NEW_TYPE
+                    && !(field == ExerciseEditField.GROUP && Exercise.isBuiltInAlternativeGroup(state.exercise().normalizedSelectionGroup()))) {
                 keyboard.addRow(new InlineKeyboardButton(fieldLabel(locale, state.exercise(), field)).callbackData(callback(state, field.key())));
             }
         }

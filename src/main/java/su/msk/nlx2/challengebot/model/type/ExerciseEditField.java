@@ -18,6 +18,7 @@ public enum ExerciseEditField {
     UNIT("reps_unit", Exercise::getRepsUnit),
     ENABLED("enabled", Exercise::getEnabled),
     GROUP("selection_group", Exercise::getSelectionGroup),
+    ALTERNATIVE("alternative_exercise_id", Exercise::getAlternativeExerciseId),
     TYPES(null, null),
     VIDEO(null, null),
     NEW_TYPE(null, null);
@@ -34,6 +35,6 @@ public enum ExerciseEditField {
     }
 
     public boolean canClear() {
-        return this == COMMENT || this == GROUP || this == VIDEO;
+        return this == COMMENT || this == GROUP || this == VIDEO || this == ALTERNATIVE;
     }
 }

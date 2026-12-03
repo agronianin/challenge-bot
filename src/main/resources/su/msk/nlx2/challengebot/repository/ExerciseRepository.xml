@@ -11,6 +11,7 @@
         <result property="repsUnit" column="reps_unit"/>
         <result property="enabled" column="enabled"/>
         <result property="selectionGroup" column="selection_group"/>
+        <result property="alternativeExerciseId" column="alternative_exercise_id"/>
         <result property="comment" column="comment"/>
         <result property="videoPath" column="video_path"/>
         <result property="fileId" column="file_id"/>
@@ -37,6 +38,11 @@
     <select id="findByName" resultMap="exercise">
         <include refid="exerciseWithTypes"/>
         WHERE e.name = #{name}
+    </select>
+
+    <select id="findBySelectionGroup" resultMap="exercise">
+        <include refid="exerciseWithTypes"/>
+        WHERE e.id = (SELECT id FROM exercise WHERE selection_group = #{group} ORDER BY id LIMIT 1)
     </select>
 
     <insert id="insert" useGeneratedKeys="true" keyProperty="id" keyColumn="id">

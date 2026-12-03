@@ -18,6 +18,7 @@ import su.msk.nlx2.challengebot.model.Program;
 import su.msk.nlx2.challengebot.model.ProgramDay;
 import su.msk.nlx2.challengebot.model.ProgramDayMessage;
 import su.msk.nlx2.challengebot.model.TgUser;
+import su.msk.nlx2.challengebot.model.bot.PersonalExercise;
 import su.msk.nlx2.challengebot.model.bot.SentMessageInfo;
 import su.msk.nlx2.challengebot.model.type.ProgramActionResult;
 import su.msk.nlx2.challengebot.model.type.ProgramStatus;
@@ -28,6 +29,7 @@ import su.msk.nlx2.challengebot.repository.ProgramDayMessageRepository;
 import su.msk.nlx2.challengebot.repository.ProgramParticipantRepository;
 import su.msk.nlx2.challengebot.repository.ProgramRepository;
 import su.msk.nlx2.challengebot.service.bot.MessageSender;
+import su.msk.nlx2.challengebot.service.bot.PersonalExerciseSender;
 import su.msk.nlx2.challengebot.service.bot.keyboard.ChallengeKeyboardFactory;
 
 @Service
@@ -47,6 +49,8 @@ public class DailyRunner {
     private final ProgramDayMessageRepository programDayMessageRepository;
     private final ExerciseSelector exerciseSelector;
     private final RepsCalculator repsCalculator;
+    private final ExerciseFeedbackService exerciseFeedbackService;
+    private final PersonalExerciseSender personalExerciseSender;
     private final MessageSender messageSender;
     private final BotMessages botMessages;
     private final BotProperties botProperties;
@@ -172,13 +176,7 @@ public class DailyRunner {
         DayExercise dayExercise = new DayExercise();
         dayExercise.setProgramDay(day);
         dayExercise.setExercise(exercise);
-        int reps = repsCalculator.calculateProgramReps(
-                exercise,
-                day.getDayIndex(),
-                botProperties.getRepsGrowthPercent(),
-                botProperties.getRepsRoundMode()
-        );
-        dayExercise.setReps(reps);
+        dayExercise.setReps(repsCalculator.calculateProgramReps(exercise));
         return dayExercise;
     }
 
@@ -217,7 +215,12 @@ public class DailyRunner {
                 challengeKeyboardFactory.completeDayKeyboard(locale, day.getId())
         );
         for (DayExercise dayExercise : dayExercises) {
-            messageSender.sendVideo(user.getTgId(), dayExercise.getExercise(), personalExerciseCaption(dayExercise, user, locale));
+            PersonalExercise personalExercise = exerciseFeedbackService.issue(dayExercise, user);
+            if (personalExercise != null) {
+                personalExerciseSender.send(dayExercise.getId(), personalExercise, user, locale);
+            } else {
+                personalExerciseSender.sendSkipped(dayExercise.getExercise(), user, locale);
+            }
         }
     }
 
@@ -254,22 +257,6 @@ public class DailyRunner {
                 ? ""
                 : "\n" + escapeHtml(exercise.getComment());
         return botMessages.text(locale, "challenge.daily.group.exercise_caption", escapeHtml(exercise.getName()), comment);
-    }
-
-    private String personalExerciseCaption(DayExercise dayExercise, TgUser user, Locale locale) {
-        int reps = repsCalculator.calculatePersonalReps(dayExercise, user, botProperties.getRepsGrowthPercent(), botProperties.getRepsRoundMode());
-        String repsUnit = botMessages.text(locale, "challenge.daily.reps_unit." + dayExercise.getExercise().getRepsUnit().name());
-        String comment = dayExercise.getExercise().getComment() == null || dayExercise.getExercise().getComment().isBlank()
-                ? ""
-                : "\n" + escapeHtml(dayExercise.getExercise().getComment());
-        return botMessages.text(
-                locale,
-                "challenge.daily.private.exercise_caption",
-                escapeHtml(dayExercise.getExercise().getName()),
-                reps,
-                repsUnit,
-                comment
-        );
     }
 
     private ZoneId resolveZoneId(Program program) {

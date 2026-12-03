@@ -32,6 +32,7 @@ import su.msk.nlx2.challengebot.model.type.UserRole;
 import su.msk.nlx2.challengebot.repository.ExerciseRepository;
 import su.msk.nlx2.challengebot.repository.ExerciseTypeRepository;
 import su.msk.nlx2.challengebot.service.BotMessages;
+import su.msk.nlx2.challengebot.service.ExerciseAlternativeService;
 import su.msk.nlx2.challengebot.service.bot.MessageSender;
 import su.msk.nlx2.challengebot.service.bot.callback.user.ExerciseCatalogActionHandler;
 import su.msk.nlx2.challengebot.service.bot.conversation.ConversationService;
@@ -63,7 +64,8 @@ class ExerciseCatalogBrowserTest {
                 sender,
                 messages,
                 new ExerciseEditorKeyboard(messages),
-                browser
+                browser,
+                new ExerciseAlternativeService(repository)
         );
         List<Exercise> exercises = new ArrayList<>();
         for (int id = 1; id <= 9; id++) {
@@ -118,12 +120,13 @@ class ExerciseCatalogBrowserTest {
         assertThat(buttonLabels(current)).contains("All exercises", "Mobility").doesNotContain(TYPE);
     }
 
-    // Пользователь видит полную карточку активного упражнения и видео, администратор также получает путь и file_id.
+    // Пользователь видит карточку и видео, администратор также получает путь, file_id и ID настроенной замены.
     @Test
     void videoDetailsAndEditingAreRestrictedToAdmins() {
         Exercise exercise = exercise(13, "One < two", "Mobility", true);
         exercise.setComment("Keep your hands & feet steady.");
         exercise.setSelectionGroup("2");
+        exercise.setAlternativeExerciseId(8);
         exercise.setBaseReps(10);
         exercise.setDifficulty(4);
         exercise.setStaticReps(true);
@@ -141,9 +144,9 @@ class ExerciseCatalogBrowserTest {
         ArgumentCaptor<Keyboard> keys = ArgumentCaptor.forClass(Keyboard.class);
         sent.verify(sender).sendText(eq(CHAT_ID), text.capture(), keys.capture());
         assertThat(text.getValue()).contains(
-                "One &lt; two", "Types: Mobility", "Base load: 10", "Calculation mode: Fixed", "Fixed total load: 15", "Load unit: Seconds",
+                "One &lt; two", "Types: Mobility", "Base load: 10", "Calculation mode: Fixed", "Fixed standard load: 15", "Load unit: Seconds",
                 "Enabled: Yes", "Selection group: 2", "Difficulty: 4/5", "Keep your hands &amp; feet steady."
-        ).doesNotContain("./videos/example.mp4", "fixture-file-id");
+        ).doesNotContain("./videos/example.mp4", "fixture-file-id", "Configured alternative ID:");
         assertThat(buttonLabels((InlineKeyboardMarkup) keys.getValue())).containsExactly("Back to list");
 
         exercise.setStaticReps(false);
@@ -155,7 +158,8 @@ class ExerciseCatalogBrowserTest {
                 "Constant amount added to calculated load: 15",
                 "Exercise ID: 13",
                 "Video path: ./videos/example.mp4",
-                "Telegram file_id: fixture-file-id"
+                "Telegram file_id: fixture-file-id",
+                "Configured alternative ID: 8"
         );
         assertThat(callback((InlineKeyboardMarkup) keys.getValue(), "Edit")).isEqualTo("xed:open:13");
     }

@@ -7,8 +7,11 @@ import com.pengrad.telegrambot.model.request.ReplyKeyboardMarkup;
 import com.pengrad.telegrambot.model.request.ReplyKeyboardRemove;
 import com.pengrad.telegrambot.utility.BotUtils;
 import java.nio.file.Path;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,12 +23,14 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import su.msk.nlx2.challengebot.model.TgUser;
 import su.msk.nlx2.challengebot.model.type.ChallengeJoinStatus;
 import su.msk.nlx2.challengebot.service.ChallengeParticipationService;
+import su.msk.nlx2.challengebot.service.DailyRunner;
 import su.msk.nlx2.challengebot.service.UserService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
@@ -44,6 +49,7 @@ class CatalogTelegramFlowTest {
 
     @Autowired private UpdateHandler updates;
     @Autowired private JdbcTemplate jdbc;
+    @Autowired private DailyRunner daily;
     @Autowired private UserService users;
     @Autowired private ChallengeParticipationService participation;
     @MockitoBean private TelegramBot bot;
@@ -127,6 +133,60 @@ class CatalogTelegramFlowTest {
         assertThat(participation.join(legacy, 99).status()).isEqualTo(ChallengeJoinStatus.PROGRAM_NOT_FOUND);
     }
 
+    // Оценка из группы отклоняется. В личке после «Нет» бот выдаёт замену, оценка которой меняет нагрузку следующего дня.
+    @Test
+    void offersAndRatesAnEasierExerciseInTheParticipantsPrivateChat() {
+        String today = LocalDate.now(ZoneOffset.UTC).toString();
+        jdbc.update("INSERT INTO tg_user (id, tg_id, max_pull_ups, max_push_ups) VALUES (73, 73, 6, 12)");
+        jdbc.update("INSERT INTO exercise (id, name, selection_group, base_reps) VALUES (74, 'Подтягивания', '1', 10)");
+        jdbc.update("INSERT INTO chat (tg_chat_id) VALUES (-75)");
+        jdbc.update("""
+                INSERT INTO program (id, chat_tg_id, days_total, start_date, post_time, timezone, status)
+                VALUES (75, -75, 2, ?, '08:00', 'UTC', 'ACTIVE')
+                """, today);
+        jdbc.update("INSERT INTO program_day (id, program_id, day_index, date, status) VALUES (76, 75, 1, ?, 'published')", today);
+        jdbc.update("INSERT INTO program_participant (program_id, user_id, joined_at, active) VALUES (75, 73, CURRENT_TIMESTAMP, 1)");
+        jdbc.update("INSERT INTO day_exercise (id, program_day_id, exercise_id, reps) VALUES (77, 76, 74, 10)");
+        captureInlineKeyboard();
+        doAnswer(call -> {
+            keyboard = call.getArgument(4);
+            return null;
+        }).when(sender).sendVideo(eq(73L), any(), anyString(), anyString(), any(InlineKeyboardMarkup.class));
+
+        assertThat(daily.sendCurrentPublishedDayToUser(75, users.getRequiredByTgId(73L), Locale.forLanguageTag("ru"))).isTrue();
+        assertThat(buttonLabels()).containsExactly("Очень легко", "Легко", "В самый раз", "Тяжело", "Очень тяжело");
+        String initialRating = button("Очень тяжело");
+        // В группе те же данные кнопки не должны даже открыть личное уточнение.
+        click(73, initialRating, -75, "supergroup");
+        verify(sender, never()).sendText(eq(73L), eq("Получилось хотя бы раз?"), any(InlineKeyboardMarkup.class));
+
+        click(73, initialRating);
+        assertThat(buttonLabels()).containsExactly("Да", "Нет");
+        click(73, button("Нет"));
+        assertThat(buttonLabels()).containsExactly("Попробовать: Подтягивания с опорой ногами (стартовая замена)", "Пропустить");
+        click(73, buttons().getFirst().callbackData());
+        assertThat(buttonLabels()).containsExactly("Очень легко", "Легко", "В самый раз", "Тяжело", "Очень тяжело");
+        String replacementRating = button("Очень легко");
+        click(73, replacementRating);
+        click(73, replacementRating);
+
+        // Переносим первый опубликованный день в прошлое, сохраняя выданное упражнение и отзыв.
+        jdbc.update("UPDATE program_day SET date = date(?, '-1 day') WHERE id = 76", today);
+        jdbc.update("INSERT INTO program_day (id, program_id, day_index, date, status) VALUES (78, 75, 2, ?, 'published')", today);
+        jdbc.update("INSERT INTO day_exercise (id, program_day_id, exercise_id, reps) VALUES (79, 78, 74, 10)");
+        assertThat(daily.sendCurrentPublishedDayToUser(75, users.getRequiredByTgId(73L), Locale.forLanguageTag("ru"))).isTrue();
+        verify(sender).sendVideo(
+                eq(73L),
+                any(),
+                contains("Количество: 4"),
+                contains("Количество: 4"),
+                any(InlineKeyboardMarkup.class)
+        );
+        assertThat(jdbc.queryForObject("""
+                SELECT multiplier FROM exercise_preference WHERE user_id = 73 AND exercise_id <> 74
+                """, String.class)).isEqualTo("1.25");
+    }
+
     private void assertMaxima(long tgId, Integer pullUps, Integer pushUps) {
         TgUser user = users.getRequiredByTgId(tgId);
         assertThat(user.getMaxPullUps()).isEqualTo(pullUps);
@@ -153,10 +213,14 @@ class CatalogTelegramFlowTest {
     }
 
     private void click(int user, String callback) {
+        click(user, callback, user, "private");
+    }
+
+    private void click(int user, String callback, long chatId, String chatType) {
         String json = """
                 {"update_id":2,"callback_query":{"id":"a","from":{"id":%d,"first_name":"Demo"},"data":%s,
-                "message":{"message_id":2,"date":1,"chat":{"id":%d,"type":"private"}}}}
-                """.formatted(user, BotUtils.toJson(callback), user);
+                "message":{"message_id":2,"date":1,"chat":{"id":%d,"type":"%s"}}}}
+                """.formatted(user, BotUtils.toJson(callback), chatId, chatType);
         updates.process(List.of(BotUtils.parseUpdate(json)));
     }
 

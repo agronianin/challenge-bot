@@ -12,8 +12,6 @@ public class BotProperties {
     private String username;
     private String timezone;
     private String postTime;
-    private double repsGrowthPercent;
-    private String repsRoundMode;
 
     public boolean hasConfiguredToken() {
         return token != null

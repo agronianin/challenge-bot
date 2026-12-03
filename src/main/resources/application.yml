@@ -4,8 +4,6 @@ challenge:
     username: ${BOT_USERNAME:challenge_bot}
     timezone: ${TIMEZONE:Europe/Moscow}
     post-time: ${POST_TIME:08:00}
-    reps-growth-percent: ${REPS_GROWTH_PERCENT:0.05}
-    reps-round-mode: ${REPS_ROUND_MODE:ceil}
   localization:
     default-locale: ru
 

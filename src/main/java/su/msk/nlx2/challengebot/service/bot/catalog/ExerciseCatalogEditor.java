@@ -18,6 +18,7 @@ import su.msk.nlx2.challengebot.model.message.ConversationSession;
 import su.msk.nlx2.challengebot.model.message.ExerciseEditState;
 import su.msk.nlx2.challengebot.model.type.ConversationStep;
 import su.msk.nlx2.challengebot.model.type.ExerciseEditField;
+import su.msk.nlx2.challengebot.model.type.ExerciseGroupOption;
 import su.msk.nlx2.challengebot.model.type.RepsUnit;
 import su.msk.nlx2.challengebot.repository.ExerciseRepository;
 import su.msk.nlx2.challengebot.repository.ExerciseTypeRepository;
@@ -86,6 +87,8 @@ public class ExerciseCatalogEditor {
             }
         } else if (state.field() == ExerciseEditField.TYPES) {
             handleTypeAction(chatId, locale, session, state, action);
+        } else if (state.field() == ExerciseEditField.GROUP) {
+            handleGroupAction(chatId, locale, session, state, action);
         } else if (state.field() == ExerciseEditField.DELETE && action.equals("confirm")) {
             deleteExercise(chatId, user, state);
         } else {
@@ -185,7 +188,7 @@ public class ExerciseCatalogEditor {
         session.setExerciseEdit(state);
         renderField(chatId, locale, state, null);
         if (switch (field) {
-            case MODE, UNIT, ENABLED, DIFFICULTY, DELETE -> true;
+            case MODE, UNIT, ENABLED, DIFFICULTY, GROUP, DELETE -> true;
             default -> false;
         }) {
             return;
@@ -217,6 +220,30 @@ public class ExerciseCatalogEditor {
             case VIDEO -> currentVideo(locale, exercise);
             default -> displayValue(locale, field.readFrom(exercise), 900);
         };
+    }
+
+    private void handleGroupAction(long chatId, Locale locale, ConversationSession session, ExerciseEditState state, String action) {
+        Exercise exercise = state.exercise();
+        if (action.equals("group-back")) {
+            showField(chatId, locale, session, state, ExerciseEditField.GROUP);
+            return;
+        }
+        for (ExerciseGroupOption option : ExerciseGroupOption.values()) {
+            String key = option.key();
+            if (action.equals("info-" + key)) {
+                ExerciseEditState detail = new ExerciseEditState(token(), exercise, state.catalogPosition(), state.field(), List.of(), 0, null);
+                session.setExerciseEdit(detail);
+                String title = messages.text(locale, "editor.group." + key + ".name");
+                String description = messages.text(locale, "editor.group." + key + ".description");
+                screen.showEditor(chatId, title + "\n\n" + description, keyboards.groupOption(locale, detail, option));
+                return;
+            }
+            if (action.equals("set-" + key) && option.canAssignTo(exercise)) {
+                int updated = exercises.editField(exercise.getId(), ExerciseEditField.GROUP, exercise.getSelectionGroup(), option.getValue());
+                finish(chatId, locale, state, updated);
+                return;
+            }
+        }
     }
 
     private String currentVideo(Locale locale, Exercise exercise) {
@@ -322,11 +349,7 @@ public class ExerciseCatalogEditor {
         if (field == ExerciseEditField.VIDEO && video != null && video.fileId() != null && !video.fileId().isBlank()) {
             return exercises.editVideo(exercise, null, video.fileId());
         }
-        String input = context.text();
-        if (field == ExerciseEditField.GROUP && "-".equals(input)) {
-            return clearField(exercise, field);
-        }
-        Object value = validate(field, input);
+        Object value = validate(field, context.text());
         if (value == null) {
             return null;
         }
@@ -350,7 +373,6 @@ public class ExerciseCatalogEditor {
                 yield value < 0 ? null : value;
             }
             case NAME -> shortText(text, 200);
-            case GROUP -> Exercise.isBuiltInAlternativeGroup(text.trim()) ? null : shortText(text, 100);
             case ALTERNATIVE -> {
                 int value = parseInteger(text.trim(), -1);
                 yield value > 0 ? value : null;

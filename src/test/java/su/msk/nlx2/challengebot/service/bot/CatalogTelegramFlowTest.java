@@ -33,7 +33,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -293,40 +292,45 @@ class CatalogTelegramFlowTest {
         verify(sender).sendVideo(eq(84L), any(), contains("Количество: 85"), anyString(), any(InlineKeyboardMarkup.class));
     }
 
-    // Дефис в ответ на текущую подсказку очищает группу. Бот удаляет только сообщение, которое привело к сохранению.
+    // Администратор читает описания групп, подтверждает назначение и очистку, а служебные группы доступны только для просмотра.
     @Test
-    void clearsMainExerciseGroupWithDashReply() {
+    void showsExerciseGroupOptionsAndSavesSelectableGroups() {
         jdbc.update("INSERT INTO tg_user(tg_id, max_pull_ups, max_push_ups, role) VALUES (12597, 5, 12, 'ADMIN')");
         jdbc.update("INSERT INTO exercise(id, name, base_reps, selection_group) VALUES (12573, 'Движение с группой', 8, '2')");
-        captureInlineKeyboard();
-        doAnswer(call -> {
-            keyboard = call.getArgument(2);
-            keyboardMessageId = EDITOR_MESSAGE_ID;
-            return new SentMessageInfo(EDITOR_MESSAGE_ID, null);
-        }).when(sender).sendTextWithResult(eq(12597L), anyString(), any(InlineKeyboardMarkup.class));
-        when(sender.sendTextWithResult(eq(12597L), anyString(), any(ForceReply.class))).thenReturn(new SentMessageInfo(PROMPT_MESSAGE_ID, null));
-
+        captureExerciseEditor(12597L);
         start(12597);
         click(12597, button("Каталог упражнений"));
         click(12597, button("Движение с группой"));
-        verify(sender).editText(eq(12597L), eq(CATALOG_MESSAGE_ID), contains("Группа основного упражнения: 2"), any(InlineKeyboardMarkup.class));
         click(12597, button("Изменить"));
         click(12597, button("Группа основного упражнения"));
-        verify(sender).sendTextWithResult(eq(12597L), argThat(text -> text.contains("чередует группы")
-                && text.contains("второе или третье место") && text.contains("ответьте «-»")), any(ForceReply.class));
-        assertThat(buttonLabels()).contains("Очистить");
-
-        message(12597, 30, "-", PROMPT_MESSAGE_ID - 1);
-        message(12597, 31, "feedback_pull_up", PROMPT_MESSAGE_ID);
+        assertThat(buttonLabels()).containsExactly(
+                "1 · Основные подтягивания", "2 · Основные отжимания", "Без группы · Дополнительное упражнение",
+                "Облегчённая замена подтягиваний", "Облегчённая замена отжиманий", "Отмена"
+        );
+        assertThat(buttons()).allMatch(button -> button.callbackData().length() <= 64);
+        click(12597, button("Облегчённая замена подтягиваний"));
+        verify(sender).editText(eq(12597L), eq(EDITOR_MESSAGE_ID), contains("feedback_pull_up"), any(InlineKeyboardMarkup.class));
+        assertThat(buttonLabels()).containsExactly("← К вариантам группы");
+        String back = button("← К вариантам группы");
+        click(12597, back.replace(":group-back", ":set-feedback_pull_up"));
         assertThat(jdbc.queryForObject("SELECT selection_group FROM exercise WHERE id = 12573", String.class)).isEqualTo("2");
-        verify(sender, never()).deleteMessage(12597L, 30);
-        verify(sender, never()).deleteMessage(12597L, 31);
+        click(12597, back);
+        click(12597, button("Облегчённая замена отжиманий"));
+        verify(sender).editText(eq(12597L), eq(EDITOR_MESSAGE_ID), contains("feedback_push_up"), any(InlineKeyboardMarkup.class));
+        assertThat(buttonLabels()).containsExactly("← К вариантам группы");
+        click(12597, button("← К вариантам группы"));
+        click(12597, button("1 · Основные подтягивания"));
+        verify(sender).editText(eq(12597L), eq(EDITOR_MESSAGE_ID), contains("для первого места"), any(InlineKeyboardMarkup.class));
+        assertThat(jdbc.queryForObject("SELECT selection_group FROM exercise WHERE id = 12573", String.class)).isEqualTo("2");
+        click(12597, button("Выбрать"));
+        assertThat(jdbc.queryForObject("SELECT selection_group FROM exercise WHERE id = 12573", String.class)).isEqualTo("1");
 
-        message(12597, 32, "-", PROMPT_MESSAGE_ID);
+        click(12597, button("Изменить"));
+        click(12597, button("Группа основного упражнения"));
+        click(12597, button("Без группы · Дополнительное упражнение"));
+        click(12597, button("Выбрать"));
         assertThat(jdbc.queryForObject("SELECT selection_group FROM exercise WHERE id = 12573", String.class)).isNull();
-        verify(sender).deleteMessage(12597L, 32);
-        verify(sender).deleteMessage(12597L, PROMPT_MESSAGE_ID);
-        verify(sender).editText(eq(12597L), eq(CATALOG_MESSAGE_ID), contains("Группа основного упражнения: —"), any(InlineKeyboardMarkup.class));
+        verify(sender, never()).sendTextWithResult(eq(12597L), anyString(), any(ForceReply.class));
     }
 
     // Удаление требует актуального подтверждения. После него каталог закрывает карточку и убирает упражнение и его видео.

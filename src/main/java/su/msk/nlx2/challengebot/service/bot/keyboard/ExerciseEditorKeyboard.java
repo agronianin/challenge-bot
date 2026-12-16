@@ -12,6 +12,7 @@ import su.msk.nlx2.challengebot.model.ExerciseType;
 import su.msk.nlx2.challengebot.model.message.CatalogPosition;
 import su.msk.nlx2.challengebot.model.message.ExerciseEditState;
 import su.msk.nlx2.challengebot.model.type.ExerciseEditField;
+import su.msk.nlx2.challengebot.model.type.ExerciseGroupOption;
 import su.msk.nlx2.challengebot.service.BotMessages;
 
 @Component
@@ -54,6 +55,11 @@ public class ExerciseEditorKeyboard {
                     .toArray(InlineKeyboardButton[]::new));
             case UNIT -> keyboard.addRow(button(locale, state, "reps", "REPS"), button(locale, state, "seconds", "SEC"));
             case DELETE -> keyboard.addRow(button(locale, state, "delete.confirm", "confirm"));
+            case GROUP -> {
+                for (ExerciseGroupOption option : ExerciseGroupOption.values()) {
+                    keyboard.addRow(button(locale, state, "group." + option.key() + ".name", "info-" + option.key()));
+                }
+            }
             default -> {
                 if (state.field().canClear()) {
                     keyboard.addRow(button(locale, state, "clear", "clear"));
@@ -61,6 +67,14 @@ public class ExerciseEditorKeyboard {
             }
         }
         return keyboard.addRow(button(locale, state, "cancel", "cancel"));
+    }
+
+    public InlineKeyboardMarkup groupOption(Locale locale, ExerciseEditState state, ExerciseGroupOption option) {
+        InlineKeyboardMarkup keyboard = new InlineKeyboardMarkup();
+        if (option.canAssignTo(state.exercise())) {
+            keyboard.addRow(button(locale, state, "group.select", "set-" + option.key()));
+        }
+        return keyboard.addRow(button(locale, state, "group.back", "group-back"));
     }
 
     public InlineKeyboardMarkup types(Locale locale, ExerciseEditState state) {

@@ -52,12 +52,13 @@ public class ExerciseCatalogEditor {
             return;
         }
         Locale locale = user.getLocale();
-        if (parts[1].equals("open")) {
+        boolean deleting = parts[1].equals("delete");
+        if (parts[1].equals("open") || deleting) {
             int id = parseInteger(parts[2], 0);
             String type = parts.length == 5 ? parts[3] : "all";
             int page = parts.length == 5 ? parseInteger(parts[4], -1) : 0;
             if (id > 0 && page >= 0 && (type.equals("all") || type.matches("[0-9a-f]{32}"))) {
-                showMenu(chatId, locale, id, new CatalogPosition(type, page), null);
+                showEditor(chatId, locale, id, new CatalogPosition(type, page), deleting ? ExerciseEditField.DELETE : null, null);
             }
             return;
         }
@@ -79,7 +80,9 @@ public class ExerciseCatalogEditor {
             return;
         }
         if (action.equals("cancel")) {
-            if (state.field() == ExerciseEditField.NEW_TYPE) {
+            if (state.field() == ExerciseEditField.DELETE) {
+                close(chatId);
+            } else if (state.field() == ExerciseEditField.NEW_TYPE) {
                 deletePrompt(chatId, state);
                 showTypes(chatId, locale, session, state.exercise(), state.catalogPosition(), state.typeNames(), state.typePage(), null);
             } else {
@@ -153,14 +156,22 @@ public class ExerciseCatalogEditor {
     }
 
     private void showMenu(long chatId, Locale locale, int id, CatalogPosition position, String status) {
+        showEditor(chatId, locale, id, position, null, status);
+    }
+
+    private void showEditor(long chatId, Locale locale, int id, CatalogPosition position, ExerciseEditField field, String status) {
         clearSession(chatId);
         Exercise exercise = exercises.findById(id).orElse(null);
         if (exercise == null) {
             screen.showEditor(chatId, messages.text(locale, "editor.missing"), keyboards.backToList(locale, position));
             return;
         }
-        ExerciseEditState state = new ExerciseEditState(token(), exercise, position, null, List.of(), 0, null);
+        ExerciseEditState state = new ExerciseEditState(token(), exercise, position, field, List.of(), 0, null);
         conversations.start(chatId, ConversationStep.EXERCISE_EDIT).setExerciseEdit(state);
+        if (field == ExerciseEditField.DELETE) {
+            renderField(chatId, locale, state, status);
+            return;
+        }
         String name = displayValue(locale, exercise.getName(), 200);
         String title = messages.text(locale, "editor.menu", name, Integer.toString(id));
         screen.showEditor(chatId, withStatus(locale, title, status), keyboards.menu(locale, state));
@@ -188,7 +199,7 @@ public class ExerciseCatalogEditor {
         session.setExerciseEdit(state);
         renderField(chatId, locale, state, null);
         if (switch (field) {
-            case MODE, UNIT, ENABLED, DIFFICULTY, GROUP, DELETE -> true;
+            case MODE, UNIT, ENABLED, DIFFICULTY, GROUP -> true;
             default -> false;
         }) {
             return;

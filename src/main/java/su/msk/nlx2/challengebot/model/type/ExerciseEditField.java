@@ -39,7 +39,7 @@ public enum ExerciseEditField {
         return switch (this) {
             case BASE -> !Boolean.TRUE.equals(exercise.getStaticReps());
             case FIXED -> Boolean.TRUE.equals(exercise.getStaticReps());
-            case NEW_TYPE -> false;
+            case NEW_TYPE, DELETE -> false;
             default -> true;
         };
     }

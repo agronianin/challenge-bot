@@ -15,6 +15,8 @@ import su.msk.nlx2.challengebot.service.BotMessages;
 public class ExerciseCatalogKeyboardFactory {
     public static final String PREFIX = "xca:";
     public static final String OPEN = PREFIX + "clear_search:all:0";
+    public static final String EDIT_EXERCISE_PREFIX = "xed:open:";
+    public static final String DELETE_EXERCISE_PREFIX = "xed:delete:";
     private final BotMessages botMessages;
 
     public InlineKeyboardMarkup exercises(Locale locale, List<Exercise> exercises, String type, int page, int lastPage, boolean searching) {
@@ -53,11 +55,14 @@ public class ExerciseCatalogKeyboardFactory {
     public InlineKeyboardMarkup card(Locale locale, boolean editable, int exerciseId, String type, int page) {
         InlineKeyboardMarkup keyboard = new InlineKeyboardMarkup();
         if (editable) {
-            String edit = "xed:open:" + exerciseId;
+            String target = Integer.toString(exerciseId);
             if (!type.equals("all") || page != 0) {
-                edit += ":" + type + ":" + page;
+                target += ":" + type + ":" + page;
             }
-            keyboard.addRow(button(locale, "catalog.edit", edit));
+            keyboard.addRow(
+                    button(locale, "catalog.edit", EDIT_EXERCISE_PREFIX + target),
+                    button(locale, "catalog.delete", DELETE_EXERCISE_PREFIX + target)
+            );
         }
         return keyboard.addRow(button(locale, "catalog.back", PREFIX + "list:" + type + ":" + page));
     }

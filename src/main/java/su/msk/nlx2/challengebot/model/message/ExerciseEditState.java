@@ -13,6 +13,4 @@ public record ExerciseEditState(
         int typePage,
         Integer promptMessageId
 ) {
-    public record CatalogPosition(String type, int page) {
-    }
 }

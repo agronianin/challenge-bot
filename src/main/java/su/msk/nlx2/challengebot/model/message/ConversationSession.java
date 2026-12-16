@@ -13,6 +13,7 @@ public class ConversationSession {
     private ConversationStep step;
     private boolean trainingOnboarding;
     private ExerciseEditState exerciseEdit;
+    private CatalogPosition catalogSearchPosition;
     private Long chatTgId;
     private String chatTitle;
     private LocalDate startDate;

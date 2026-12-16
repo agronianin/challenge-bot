@@ -74,7 +74,7 @@ class CatalogTelegramFlowTest {
         registry.add("challenge.bot.token", () -> "");
     }
 
-    // Администратор сохраняет описание из отдельного редактора. Исходная карточка обновляется, её видео остаётся.
+    // Администратор сохраняет описание из отдельного редактора. Карточка обновляется, видео остаётся, запрос и ответ удаляются.
     // Редактор можно снова открыть с карточки и выключить упражнение, после чего участник не сможет его открыть.
     @Test
     void browsesAndChangesAvailabilityThroughTelegramButtons() {
@@ -114,7 +114,8 @@ class CatalogTelegramFlowTest {
         verify(sender).editText(eq(42L), eq(CATALOG_MESSAGE_ID), contains("Новое описание"), any(InlineKeyboardMarkup.class));
         verify(sender).deleteMessage(42L, EDITOR_MESSAGE_ID);
         verify(sender).deleteMessage(42L, PROMPT_MESSAGE_ID);
-        verify(sender, times(2)).deleteMessage(eq(42L), anyInt());
+        verify(sender).deleteMessage(42L, 1);
+        verify(sender, times(3)).deleteMessage(eq(42L), anyInt());
         verify(sender).sendVideo(eq(42L), any(), anyString(), anyString());
         assertThat(keyboardMessageId).isEqualTo(CATALOG_MESSAGE_ID);
 
@@ -291,6 +292,152 @@ class CatalogTelegramFlowTest {
         verify(sender).sendVideo(eq(84L), any(), contains("Количество: 85"), anyString(), any(InlineKeyboardMarkup.class));
     }
 
+    // Администратор читает описания групп, подтверждает назначение и очистку, а служебные группы доступны только для просмотра.
+    @Test
+    void showsExerciseGroupOptionsAndSavesSelectableGroups() {
+        jdbc.update("INSERT INTO tg_user(tg_id, max_pull_ups, max_push_ups, role) VALUES (12597, 5, 12, 'ADMIN')");
+        jdbc.update("INSERT INTO exercise(id, name, base_reps, selection_group) VALUES (12573, 'Движение с группой', 8, '2')");
+        captureExerciseEditor(12597L);
+        start(12597);
+        click(12597, button("Каталог упражнений"));
+        click(12597, button("Движение с группой"));
+        click(12597, button("Изменить"));
+        click(12597, button("Группа основного упражнения"));
+        assertThat(buttonLabels()).containsExactly(
+                "1 · Основные подтягивания", "2 · Основные отжимания", "Без группы · Дополнительное упражнение",
+                "Облегчённая замена подтягиваний", "Облегчённая замена отжиманий", "Отмена"
+        );
+        assertThat(buttons()).allMatch(button -> button.callbackData().length() <= 64);
+        click(12597, button("Облегчённая замена подтягиваний"));
+        verify(sender).editText(eq(12597L), eq(EDITOR_MESSAGE_ID), contains("feedback_pull_up"), any(InlineKeyboardMarkup.class));
+        assertThat(buttonLabels()).containsExactly("← К вариантам группы");
+        String back = button("← К вариантам группы");
+        click(12597, back.replace(":group-back", ":set-feedback_pull_up"));
+        assertThat(jdbc.queryForObject("SELECT selection_group FROM exercise WHERE id = 12573", String.class)).isEqualTo("2");
+        click(12597, back);
+        click(12597, button("Облегчённая замена отжиманий"));
+        verify(sender).editText(eq(12597L), eq(EDITOR_MESSAGE_ID), contains("feedback_push_up"), any(InlineKeyboardMarkup.class));
+        assertThat(buttonLabels()).containsExactly("← К вариантам группы");
+        click(12597, button("← К вариантам группы"));
+        click(12597, button("1 · Основные подтягивания"));
+        verify(sender).editText(eq(12597L), eq(EDITOR_MESSAGE_ID), contains("для первого места"), any(InlineKeyboardMarkup.class));
+        assertThat(jdbc.queryForObject("SELECT selection_group FROM exercise WHERE id = 12573", String.class)).isEqualTo("2");
+        click(12597, button("Выбрать"));
+        assertThat(jdbc.queryForObject("SELECT selection_group FROM exercise WHERE id = 12573", String.class)).isEqualTo("1");
+
+        click(12597, button("Изменить"));
+        click(12597, button("Группа основного упражнения"));
+        click(12597, button("Без группы · Дополнительное упражнение"));
+        click(12597, button("Выбрать"));
+        assertThat(jdbc.queryForObject("SELECT selection_group FROM exercise WHERE id = 12573", String.class)).isNull();
+        verify(sender, never()).sendTextWithResult(eq(12597L), anyString(), any(ForceReply.class));
+    }
+
+    // Удаление требует актуального подтверждения. После него каталог закрывает карточку и убирает упражнение и его видео.
+    @Test
+    void deletesExerciseOnlyAfterCurrentConfirmation() {
+        int admin = 12601;
+        jdbc.update("INSERT INTO tg_user(tg_id, max_pull_ups, max_push_ups, role) VALUES (?, 5, 12, 'ADMIN')", admin);
+        jdbc.update("INSERT INTO exercise(id, name, base_reps, file_id) VALUES (12601, '0 Движение для удаления', 8, 'delete-video')");
+        jdbc.update("INSERT INTO exercise_type_link(exercise_id, type_name) VALUES (12601, 'спина')");
+        captureExerciseEditor(admin);
+        when(sender.sendVideo(eq((long) admin), any(), anyString(), anyString())).thenReturn(new SentMessageInfo(VIDEO_MESSAGE_ID, "delete-video"));
+        start(admin);
+        click(admin, button("Каталог упражнений"));
+        click(admin, button("0 Движение для удаления"));
+        click(admin, button("Изменить"));
+        click(admin, button("Удалить"));
+        String oldConfirm = button("Подтвердить удаление");
+        click(admin, button("Отмена"));
+        click(admin, button("Удалить"));
+        click(admin, oldConfirm);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM exercise WHERE id = 12601", Integer.class)).isEqualTo(1);
+
+        click(admin, button("Подтвердить удаление"));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM exercise WHERE id = 12601", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM exercise_type_link WHERE exercise_id = 12601", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM exercise_type WHERE name = 'спина'", Integer.class)).isEqualTo(1);
+        assertThat(keyboardMessageId).isEqualTo(CATALOG_MESSAGE_ID);
+        assertThat(buttonLabels()).doesNotContain("0 Движение для удаления", "Изменить");
+        verify(sender).deleteMessage(admin, EDITOR_MESSAGE_ID);
+        verify(sender).deleteMessage(admin, VIDEO_MESSAGE_ID);
+    }
+
+    // Если упражнение назначено на тренировку, подтверждение оставляет задание, упражнение и его тип в SQLite.
+    @Test
+    void keepsExerciseReferencedByTrainingAssignment() {
+        int admin = 12602;
+        jdbc.update("INSERT INTO tg_user(tg_id, max_pull_ups, max_push_ups, role) VALUES (?, 5, 12, 'ADMIN')", admin);
+        jdbc.update("INSERT INTO exercise(id, name, base_reps) VALUES (12602, '0 Назначенное движение', 8)");
+        jdbc.update("INSERT INTO exercise_type_link(exercise_id, type_name) VALUES (12602, 'спина')");
+        jdbc.update("INSERT INTO chat(tg_chat_id) VALUES (-12602)");
+        jdbc.update("""
+                INSERT INTO program(id, chat_tg_id, days_total, start_date, post_time, timezone, status)
+                VALUES (12602, -12602, 1, '2026-01-01', '12:00', 'UTC', 'PAUSED')
+                """);
+        jdbc.update("INSERT INTO program_day(id, program_id, day_index, date) VALUES (12602, 12602, 1, '2026-01-01')");
+        jdbc.update("INSERT INTO day_exercise(program_day_id, exercise_id, reps) VALUES (12602, 12602, 8)");
+        captureExerciseEditor(admin);
+        start(admin);
+        click(admin, button("Каталог упражнений"));
+        click(admin, button("0 Назначенное движение"));
+        click(admin, button("Изменить"));
+        click(admin, button("Удалить"));
+        click(admin, button("Подтвердить удаление"));
+
+        verify(sender).editText(eq((long) admin), eq(EDITOR_MESSAGE_ID), contains("Упражнение связано с заданиями"), any(InlineKeyboardMarkup.class));
+        assertThat(buttonLabels()).contains("Участие в подборе");
+        assertThat(jdbc.queryForObject("SELECT enabled FROM exercise WHERE id = 12602", Boolean.class)).isTrue();
+        assertThat(jdbc.queryForObject("SELECT type_name FROM exercise_type_link WHERE exercise_id = 12602", String.class)).isEqualTo("спина");
+        assertThat(jdbc.queryForObject("SELECT reps FROM day_exercise WHERE exercise_id = 12602", Integer.class)).isEqualTo(8);
+    }
+
+    // Участник совмещает поиск и фильтр, возвращается из карточки и выходит из режима ввода через главное меню.
+    @Test
+    void searchesExerciseNamesWithinMuscleGroups() {
+        int user = 12603;
+        jdbc.update("INSERT INTO tg_user(tg_id, max_pull_ups, max_push_ups, role) VALUES (?, 5, 12, 'USER')", user);
+        jdbc.update("INSERT INTO exercise_type(name) VALUES ('0 Учебная группа А'), ('0 Учебная группа Б')");
+        jdbc.update("""
+                INSERT INTO exercise(id, name, base_reps, enabled) VALUES
+                    (12603, 'Ярус — тяга А', 8, 1), (12604, 'Ярус — тяга Б', 8, 1),
+                    (12605, 'Ярус — жим', 8, 1), (12606, 'Ярус — скрытая тяга', 8, 0)
+                """);
+        jdbc.update("""
+                INSERT INTO exercise_type_link(exercise_id, type_name) VALUES
+                    (12603, '0 Учебная группа А'), (12604, '0 Учебная группа Б'),
+                    (12605, '0 Учебная группа А'), (12606, '0 Учебная группа А')
+                """);
+        captureInlineKeyboard();
+        start(user);
+        click(user, button("Каталог упражнений"));
+        click(user, button("По названию"));
+        message(user, 31, "  ТЯГ  ", null);
+        assertThat(buttonLabels()).contains("Ярус — тяга А", "Ярус — тяга Б").noneMatch(label -> label.contains("скрытая тяга"));
+        assertThat(buttonLabels()).doesNotContain("Ярус — жим");
+        verify(sender).deleteMessage(user, 31);
+
+        click(user, button("По мышечной группе"));
+        click(user, button("0 Учебная группа А"));
+        assertThat(buttonLabels()).contains("Ярус — тяга А").doesNotContain("Ярус — тяга Б", "Ярус — жим");
+        click(user, button("Ярус — тяга А"));
+        click(user, button("К списку"));
+        assertThat(buttonLabels()).contains("Ярус — тяга А", "Сбросить поиск").doesNotContain("Ярус — тяга Б", "Ярус — жим");
+
+        click(user, button("По названию"));
+        message(user, "тяга Б");
+        verify(sender).editText(eq((long) user), eq(CATALOG_MESSAGE_ID), contains("по запросу не найдены"), any(InlineKeyboardMarkup.class));
+        click(user, button("Сбросить поиск"));
+        assertThat(buttonLabels()).contains("Ярус — тяга А", "Ярус — жим").doesNotContain("Ярус — тяга Б", "Сбросить поиск");
+
+        String mainMenu = button("Главное меню");
+        click(user, button("По названию"));
+        // Ранее показанная кнопка меню может прийти, когда каталог уже ожидает текст поиска.
+        click(user, mainMenu);
+        message(user, "тяга");
+        assertThat(buttonLabels()).contains("Каталог упражнений").doesNotContain("Сбросить поиск");
+    }
+
     private void assertMaxima(long tgId, Integer pullUps, Integer pushUps) {
         TgUser user = users.getRequiredByTgId(tgId);
         assertThat(user.getMaxPullUps()).isEqualTo(pullUps);
@@ -310,6 +457,15 @@ class CatalogTelegramFlowTest {
         }).when(sender).editText(anyLong(), anyInt(), anyString(), any(InlineKeyboardMarkup.class));
     }
 
+    private void captureExerciseEditor(long admin) {
+        captureInlineKeyboard();
+        doAnswer(call -> {
+            keyboard = call.getArgument(2);
+            keyboardMessageId = EDITOR_MESSAGE_ID;
+            return new SentMessageInfo(EDITOR_MESSAGE_ID, null);
+        }).when(sender).sendTextWithResult(eq(admin), anyString(), any(InlineKeyboardMarkup.class));
+    }
+
     private void start(int user) {
         message(user, "/start");
     }
@@ -319,11 +475,15 @@ class CatalogTelegramFlowTest {
     }
 
     private void message(int user, String text, Integer replyToMessageId) {
+        message(user, 1, text, replyToMessageId);
+    }
+
+    private void message(int user, int messageId, String text, Integer replyToMessageId) {
         String reply = replyToMessageId == null ? "" : ",\"reply_to_message\":{\"message_id\":" + replyToMessageId + "}";
         String json = """
-                {"update_id":1,"message":{"message_id":1,"date":1,"from":{"id":%d,"first_name":"Demo"},
+                {"update_id":1,"message":{"message_id":%d,"date":1,"from":{"id":%d,"first_name":"Demo"},
                 "chat":{"id":%d,"type":"private"},"text":%s%s}}
-                """.formatted(user, user, BotUtils.toJson(text), reply);
+                """.formatted(messageId, user, user, BotUtils.toJson(text), reply);
         updates.process(List.of(BotUtils.parseUpdate(json)));
     }
 

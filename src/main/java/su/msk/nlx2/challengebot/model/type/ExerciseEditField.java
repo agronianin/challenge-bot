@@ -21,6 +21,7 @@ public enum ExerciseEditField {
     ALTERNATIVE("alternative_exercise_id", Exercise::getAlternativeExerciseId),
     TYPES(null, null),
     VIDEO(null, null),
+    DELETE(null, null),
     NEW_TYPE(null, null);
 
     private final String column;
@@ -38,13 +39,12 @@ public enum ExerciseEditField {
         return switch (this) {
             case BASE -> !Boolean.TRUE.equals(exercise.getStaticReps());
             case FIXED -> Boolean.TRUE.equals(exercise.getStaticReps());
-            case GROUP -> !Exercise.isBuiltInAlternativeGroup(exercise.normalizedSelectionGroup());
             case NEW_TYPE -> false;
             default -> true;
         };
     }
 
     public boolean canClear() {
-        return this == COMMENT || this == GROUP || this == VIDEO || this == ALTERNATIVE;
+        return this == COMMENT || this == VIDEO || this == ALTERNATIVE;
     }
 }

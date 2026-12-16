@@ -94,7 +94,7 @@ class CatalogTelegramFlowTest {
         click(41, button("Каталог упражнений"));
         String oldCard = button("Тестовое движение");
         click(41, oldCard);
-        assertThat(buttonLabels()).doesNotContain("Изменить");
+        assertThat(buttonLabels()).doesNotContain("Изменить", "Удалить");
 
         start(42);
         click(42, button("Каталог упражнений"));
@@ -104,6 +104,7 @@ class CatalogTelegramFlowTest {
         click(42, editCard, EDITOR_MESSAGE_ID, 42, "private");
         verify(sender, never()).sendTextWithResult(eq(42L), anyString(), any(InlineKeyboardMarkup.class));
         click(42, editCard);
+        assertThat(buttonLabels()).doesNotContain("Удалить");
         String editComment = button("Описание");
         click(42, editComment, CATALOG_MESSAGE_ID, 42, "private");
         verify(sender, never()).sendTextWithResult(eq(42L), anyString(), any(ForceReply.class));
@@ -333,7 +334,7 @@ class CatalogTelegramFlowTest {
         verify(sender, never()).sendTextWithResult(eq(12597L), anyString(), any(ForceReply.class));
     }
 
-    // Удаление требует актуального подтверждения. После него каталог закрывает карточку и убирает упражнение и его видео.
+    // Удаление открывается с карточки рядом с редактированием. Отмена сохраняет карточку, а устаревшее подтверждение не действует.
     @Test
     void deletesExerciseOnlyAfterCurrentConfirmation() {
         int admin = 12601;
@@ -345,11 +346,13 @@ class CatalogTelegramFlowTest {
         start(admin);
         click(admin, button("Каталог упражнений"));
         click(admin, button("0 Движение для удаления"));
-        click(admin, button("Изменить"));
-        click(admin, button("Удалить"));
+        assertThat(keyboard.inlineKeyboard()[0]).extracting(InlineKeyboardButton::text).containsExactly("Изменить", "Удалить");
+        String deleteFromCard = button("Удалить");
+        click(admin, deleteFromCard);
         String oldConfirm = button("Подтвердить удаление");
         click(admin, button("Отмена"));
-        click(admin, button("Удалить"));
+        verify(sender, never()).deleteMessage(admin, VIDEO_MESSAGE_ID);
+        click(admin, deleteFromCard, CATALOG_MESSAGE_ID, admin, "private");
         click(admin, oldConfirm);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM exercise WHERE id = 12601", Integer.class)).isEqualTo(1);
 
@@ -359,7 +362,7 @@ class CatalogTelegramFlowTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM exercise_type WHERE name = 'спина'", Integer.class)).isEqualTo(1);
         assertThat(keyboardMessageId).isEqualTo(CATALOG_MESSAGE_ID);
         assertThat(buttonLabels()).doesNotContain("0 Движение для удаления", "Изменить");
-        verify(sender).deleteMessage(admin, EDITOR_MESSAGE_ID);
+        verify(sender, times(2)).deleteMessage(admin, EDITOR_MESSAGE_ID);
         verify(sender).deleteMessage(admin, VIDEO_MESSAGE_ID);
     }
 
@@ -381,7 +384,6 @@ class CatalogTelegramFlowTest {
         start(admin);
         click(admin, button("Каталог упражнений"));
         click(admin, button("0 Назначенное движение"));
-        click(admin, button("Изменить"));
         click(admin, button("Удалить"));
         click(admin, button("Подтвердить удаление"));
 

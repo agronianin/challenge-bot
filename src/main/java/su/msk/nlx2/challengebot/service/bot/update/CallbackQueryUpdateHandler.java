@@ -75,7 +75,9 @@ public class CallbackQueryUpdateHandler {
             bot.execute(new AnswerCallbackQuery(callbackQuery.id()));
             if (user.isAdmin() && privateChatId != null && privateChatId.equals(user.getTgId())) {
                 Integer messageId = callbackQuery.maybeInaccessibleMessage().messageId();
-                boolean current = data.startsWith("xed:open:")
+                boolean opensEditor = data.startsWith(ExerciseCatalogKeyboardFactory.EDIT_EXERCISE_PREFIX)
+                        || data.startsWith(ExerciseCatalogKeyboardFactory.DELETE_EXERCISE_PREFIX);
+                boolean current = opensEditor
                         ? catalogScreen.open(privateChatId, messageId)
                         : catalogScreen.isEditorMessage(privateChatId, messageId);
                 if (current) {

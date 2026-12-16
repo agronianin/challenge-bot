@@ -65,5 +65,9 @@ public interface ExerciseRepository {
 
     void deleteTypeLinks(Integer exerciseId);
 
+    boolean hasReferences(int id);
+
+    int deleteById(int id);
+
     void insertTypeLinks(Exercise exercise);
 }

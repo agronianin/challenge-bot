@@ -7,16 +7,17 @@ import java.util.Locale;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import su.msk.nlx2.challengebot.model.Exercise;
+import su.msk.nlx2.challengebot.model.message.CatalogPosition;
 import su.msk.nlx2.challengebot.service.BotMessages;
 
 @Component
 @RequiredArgsConstructor
 public class ExerciseCatalogKeyboardFactory {
     public static final String PREFIX = "xca:";
-    public static final String OPEN = PREFIX + "list:all:0";
+    public static final String OPEN = PREFIX + "clear_search:all:0";
     private final BotMessages botMessages;
 
-    public InlineKeyboardMarkup exercises(Locale locale, List<Exercise> exercises, String type, int page, int lastPage) {
+    public InlineKeyboardMarkup exercises(Locale locale, List<Exercise> exercises, String type, int page, int lastPage, boolean searching) {
         InlineKeyboardMarkup keyboard = new InlineKeyboardMarkup();
         for (Exercise exercise : exercises) {
             String name = exercise.getName();
@@ -26,14 +27,22 @@ public class ExerciseCatalogKeyboardFactory {
             keyboard.addRow(new InlineKeyboardButton(name).callbackData(PREFIX + "card:" + exercise.getId() + ":" + type + ":" + page));
         }
         addPages(keyboard, locale, PREFIX + "list:" + type + ":", page, lastPage);
-        return keyboard.addRow(
-                button(locale, "catalog.filter", PREFIX + "types:0"),
-                button(locale, "menu.main", UserKeyboardFactory.USER_MENU_OPEN_MAIN_CALLBACK)
+        keyboard.addRow(
+                button(locale, "catalog.search", PREFIX + "search:" + type + ":" + page),
+                button(locale, "catalog.filter", PREFIX + "types:0")
         );
+        if (searching) {
+            keyboard.addRow(button(locale, "catalog.clear_search", PREFIX + "clear_search:" + type + ":0"));
+        }
+        return keyboard.addRow(button(locale, "menu.main", UserKeyboardFactory.USER_MENU_OPEN_MAIN_CALLBACK));
+    }
+
+    public InlineKeyboardMarkup search(Locale locale, CatalogPosition position) {
+        return new InlineKeyboardMarkup(button(locale, "catalog.back", PREFIX + "list:" + position.type() + ":" + position.page()));
     }
 
     public InlineKeyboardMarkup types(Locale locale, List<String> types, List<String> typeIds, int page, int lastPage) {
-        InlineKeyboardMarkup keyboard = new InlineKeyboardMarkup().addRow(button(locale, "catalog.all", OPEN));
+        InlineKeyboardMarkup keyboard = new InlineKeyboardMarkup().addRow(button(locale, "catalog.all_groups", PREFIX + "list:all:0"));
         for (int index = 0; index < types.size(); index++) {
             keyboard.addRow(new InlineKeyboardButton(types.get(index)).callbackData(PREFIX + "list:" + typeIds.get(index) + ":0"));
         }

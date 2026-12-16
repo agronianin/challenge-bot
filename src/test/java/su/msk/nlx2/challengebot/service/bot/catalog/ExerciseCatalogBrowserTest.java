@@ -54,9 +54,9 @@ class ExerciseCatalogBrowserTest {
     private final MessageSender sender = mock(MessageSender.class);
     private final BotMessages messages = messages();
     private final ExerciseCatalogKeyboardFactory keyboards = new ExerciseCatalogKeyboardFactory(messages);
-    private final CatalogScreen screen = new CatalogScreen(sender);
-    private final ExerciseCatalogBrowser browser = new ExerciseCatalogBrowser(repository, messages, screen, keyboards);
     private final ConversationService conversations = new ConversationService();
+    private final CatalogScreen screen = new CatalogScreen(sender, conversations);
+    private final ExerciseCatalogBrowser browser = new ExerciseCatalogBrowser(repository, messages, screen, keyboards);
     private final ExerciseCatalogEditor editor = new ExerciseCatalogEditor(
             repository,
             mock(ExerciseTypeRepository.class),
@@ -69,7 +69,7 @@ class ExerciseCatalogBrowserTest {
             new ExerciseAlternativeService(repository),
             screen
     );
-    private final ExerciseCatalogActionHandler handler = new ExerciseCatalogActionHandler(browser, editor);
+    private final ExerciseCatalogActionHandler handler = new ExerciseCatalogActionHandler(browser, editor, conversations);
 
     @BeforeEach
     void openMenu() {
@@ -98,8 +98,8 @@ class ExerciseCatalogBrowserTest {
         InlineKeyboardMarkup mainMenu = new UserKeyboardFactory(messages).mainMenu(user.getLocale(), user.isAdmin(), false);
         handler.handle(CHAT_ID, user, callback(mainMenu, "Exercise catalog"));
         InlineKeyboardMarkup all = nextKeyboard(sent, "All exercises · page 1 of 2");
-        handler.handle(CHAT_ID, user, callback(all, "Filter by type"));
-        InlineKeyboardMarkup types = nextKeyboard(sent, "Choose an exercise type · page 1 of 1");
+        handler.handle(CHAT_ID, user, callback(all, "By muscle group"));
+        InlineKeyboardMarkup types = nextKeyboard(sent, "Choose a muscle group or exercise type · page 1 of 1");
         handler.handle(CHAT_ID, user, callback(types, TYPE));
 
         String title = TYPE.replace("&", "&amp;");
@@ -135,10 +135,10 @@ class ExerciseCatalogBrowserTest {
         TgUser user = user(UserRole.USER);
 
         handler.handle(CHAT_ID, user, "xca:types:0");
-        InlineKeyboardMarkup original = nextKeyboard(sent, "Choose an exercise type · page 1 of 1");
+        InlineKeyboardMarkup original = nextKeyboard(sent, "Choose a muscle group or exercise type · page 1 of 1");
         handler.handle(CHAT_ID, user, callback(original, TYPE));
-        InlineKeyboardMarkup current = nextKeyboard(sent, "Choose an exercise type · page 1 of 1");
-        assertThat(buttonLabels(current)).contains("All exercises", "Mobility").doesNotContain(TYPE);
+        InlineKeyboardMarkup current = nextKeyboard(sent, "Choose a muscle group or exercise type · page 1 of 1");
+        assertThat(buttonLabels(current)).contains("All groups", "Mobility").doesNotContain(TYPE);
     }
 
     // Карточка и редактор показывают нагрузку выбранного режима, технические сведения доступны администратору.
@@ -167,7 +167,7 @@ class ExerciseCatalogBrowserTest {
         sent.verify(sender).editText(eq(CHAT_ID), eq(MENU_ID), text.capture(), keys.capture());
         assertThat(text.getValue()).contains(
                 "One &lt; two", "Types: Mobility", "Calculation mode: Fixed", "Fixed standard load: 15", "Load unit: Seconds",
-                "Enabled: Yes", "Selection group: 2", "Difficulty: 4/5", "Keep your hands &amp; feet steady."
+                "Enabled: Yes", "Main exercise group: 2", "Difficulty: 4/5", "Keep your hands &amp; feet steady."
         ).doesNotContain("Base load:", "./videos/example.mp4", "fixture-file-id", "Configured alternative ID:");
         assertThat(buttonLabels(keys.getValue())).containsExactly("Back to list");
 
@@ -234,7 +234,12 @@ class ExerciseCatalogBrowserTest {
 
         verify(sender).sendTextWithResult(eq(CHAT_ID), anyString(), any(InlineKeyboardMarkup.class));
         verify(sender).clearInlineKeyboard(CHAT_ID, MENU_ID);
-        verify(sender).editText(eq(CHAT_ID), eq(replacementId), eq("Choose an exercise type · page 1 of 1"), any(InlineKeyboardMarkup.class));
+        verify(sender).editText(
+                eq(CHAT_ID),
+                eq(replacementId),
+                eq("Choose a muscle group or exercise type · page 1 of 1"),
+                any(InlineKeyboardMarkup.class)
+        );
     }
 
     private void stubEditor() {

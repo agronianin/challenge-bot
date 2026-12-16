@@ -131,6 +131,17 @@
         WHERE exercise_id = #{exerciseId}
     </delete>
 
+    <select id="hasReferences" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM day_exercise WHERE exercise_id = #{id})
+            OR EXISTS (SELECT 1 FROM exercise_preference WHERE exercise_id = #{id} OR replacement_id = #{id})
+            OR EXISTS (SELECT 1 FROM exercise WHERE alternative_exercise_id = #{id})
+    </select>
+
+    <delete id="deleteById">
+        DELETE FROM exercise
+        WHERE id = #{id}
+    </delete>
+
     <insert id="insertTypeLinks">
         INSERT INTO exercise_type_link (exercise_id, type_name)
         VALUES

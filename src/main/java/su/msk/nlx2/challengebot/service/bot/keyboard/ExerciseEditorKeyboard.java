@@ -9,8 +9,8 @@ import java.util.stream.IntStream;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import su.msk.nlx2.challengebot.model.ExerciseType;
+import su.msk.nlx2.challengebot.model.message.CatalogPosition;
 import su.msk.nlx2.challengebot.model.message.ExerciseEditState;
-import su.msk.nlx2.challengebot.model.message.ExerciseEditState.CatalogPosition;
 import su.msk.nlx2.challengebot.model.type.ExerciseEditField;
 import su.msk.nlx2.challengebot.service.BotMessages;
 
@@ -53,6 +53,7 @@ public class ExerciseEditorKeyboard {
                     .map(value -> new InlineKeyboardButton(value).callbackData(callback(state, value)))
                     .toArray(InlineKeyboardButton[]::new));
             case UNIT -> keyboard.addRow(button(locale, state, "reps", "REPS"), button(locale, state, "seconds", "SEC"));
+            case DELETE -> keyboard.addRow(button(locale, state, "delete.confirm", "confirm"));
             default -> {
                 if (state.field().canClear()) {
                     keyboard.addRow(button(locale, state, "clear", "clear"));

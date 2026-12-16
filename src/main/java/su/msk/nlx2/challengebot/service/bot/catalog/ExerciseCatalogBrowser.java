@@ -13,7 +13,7 @@ import org.springframework.stereotype.Service;
 import su.msk.nlx2.challengebot.model.Exercise;
 import su.msk.nlx2.challengebot.model.ExerciseType;
 import su.msk.nlx2.challengebot.model.TgUser;
-import su.msk.nlx2.challengebot.model.message.ExerciseEditState.CatalogPosition;
+import su.msk.nlx2.challengebot.model.message.CatalogPosition;
 import su.msk.nlx2.challengebot.model.type.RepsUnit;
 import su.msk.nlx2.challengebot.repository.ExerciseRepository;
 import su.msk.nlx2.challengebot.service.BotMessages;
@@ -31,7 +31,7 @@ public class ExerciseCatalogBrowser {
     private final ExerciseCatalogKeyboardFactory keyboardFactory;
 
     public void showTypes(long chatId, TgUser user, int requestedPage) {
-        showTypes(chatId, user.getLocale(), typeNames(visibleExercises(user)), requestedPage);
+        showTypes(chatId, user.getLocale(), typeNames(visibleExercises(user.isAdmin())), requestedPage);
     }
 
     private void showTypes(long chatId, Locale locale, List<String> names, int requestedPage) {
@@ -45,8 +45,27 @@ public class ExerciseCatalogBrowser {
     }
 
     public void showList(long chatId, TgUser user, String type, int requestedPage) {
-        List<Exercise> visible = visibleExercises(user);
-        Locale locale = user.getLocale();
+        showList(chatId, user.getLocale(), user.isAdmin(), type, requestedPage);
+    }
+
+    public void clearSearch(long chatId, TgUser user, String type) {
+        screen.setSearchQuery(chatId, null);
+        showList(chatId, user, type, 0);
+    }
+
+    public void showSearchPrompt(long chatId, Locale locale, CatalogPosition position, boolean invalid) {
+        screen.clearVideo(chatId);
+        String key = invalid ? "catalog.search_invalid" : "catalog.search_prompt";
+        screen.show(chatId, botMessages.text(locale, key), keyboardFactory.search(locale, position));
+    }
+
+    public void search(long chatId, Locale locale, boolean admin, String type, String query) {
+        screen.setSearchQuery(chatId, query);
+        showList(chatId, locale, admin, type, 0);
+    }
+
+    private void showList(long chatId, Locale locale, boolean admin, String type, int requestedPage) {
+        List<Exercise> visible = visibleExercises(admin);
         String typeName = null;
         if (!ALL_TYPES.equals(type)) {
             List<String> availableTypes = typeNames(visible);
@@ -57,18 +76,24 @@ public class ExerciseCatalogBrowser {
             }
         }
         String selectedType = typeName;
-        List<Exercise> filtered = typeName == null
-                ? visible
-                : visible.stream().filter(exercise -> exercise.getTypes().stream().anyMatch(value -> value.getName().equals(selectedType))).toList();
+        String query = screen.searchQuery(chatId);
+        String normalizedQuery = query == null ? null : query.toLowerCase(Locale.ROOT);
+        List<Exercise> filtered = visible.stream()
+                .filter(exercise -> selectedType == null || exercise.getTypes().stream().anyMatch(value -> value.getName().equals(selectedType)))
+                .filter(exercise -> normalizedQuery == null || exercise.getName().toLowerCase(Locale.ROOT).contains(normalizedQuery))
+                .toList();
         int lastPage = lastPage(filtered.size());
         int page = page(requestedPage, lastPage);
         String title = typeName == null ? botMessages.text(locale, "catalog.all") : escape(typeName);
         String text = botMessages.text(locale, "catalog.list", title, page + 1, lastPage + 1);
+        if (query != null) {
+            text += "\n" + botMessages.text(locale, "catalog.search_query", escape(query));
+        }
         if (filtered.isEmpty()) {
-            text += "\n" + botMessages.text(locale, "catalog.empty");
+            text += "\n" + botMessages.text(locale, query == null ? "catalog.empty" : "catalog.search_empty");
         }
         screen.clearVideo(chatId);
-        screen.show(chatId, text, keyboardFactory.exercises(locale, onPage(filtered, page), type, page, lastPage));
+        screen.show(chatId, text, keyboardFactory.exercises(locale, onPage(filtered, page), type, page, lastPage, query != null));
     }
 
     public void showCard(long chatId, TgUser user, int exerciseId) {
@@ -158,9 +183,9 @@ public class ExerciseCatalogBrowser {
         screen.show(chatId, parts.getFirst(), keyboard, parts.subList(1, parts.size()));
     }
 
-    private List<Exercise> visibleExercises(TgUser user) {
+    private List<Exercise> visibleExercises(boolean admin) {
         return exerciseRepository.findAll().stream()
-                .filter(exercise -> isVisible(exercise, user.isAdmin()))
+                .filter(exercise -> isVisible(exercise, admin))
                 .sorted(Comparator.comparing(Exercise::getName, String.CASE_INSENSITIVE_ORDER).thenComparing(Exercise::getId))
                 .toList();
     }

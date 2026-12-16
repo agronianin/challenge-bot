@@ -21,6 +21,7 @@ public enum ExerciseEditField {
     ALTERNATIVE("alternative_exercise_id", Exercise::getAlternativeExerciseId),
     TYPES(null, null),
     VIDEO(null, null),
+    DELETE(null, null),
     NEW_TYPE(null, null);
 
     private final String column;

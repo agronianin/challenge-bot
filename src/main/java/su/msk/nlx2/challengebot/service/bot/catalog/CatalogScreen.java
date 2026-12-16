@@ -10,12 +10,15 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import su.msk.nlx2.challengebot.model.Exercise;
 import su.msk.nlx2.challengebot.model.bot.SentMessageInfo;
+import su.msk.nlx2.challengebot.model.type.ConversationStep;
 import su.msk.nlx2.challengebot.service.bot.MessageSender;
+import su.msk.nlx2.challengebot.service.bot.conversation.ConversationService;
 
 @Component
 @RequiredArgsConstructor
 public class CatalogScreen {
     private final MessageSender sender;
+    private final ConversationService conversations;
     private final Map<Long, Screen> screens = new ConcurrentHashMap<>();
 
     public boolean open(long chatId, Integer messageId) {
@@ -72,6 +75,15 @@ public class CatalogScreen {
         }
     }
 
+    String searchQuery(long chatId) {
+        Screen screen = screens.get(chatId);
+        return screen == null ? null : screen.searchQuery;
+    }
+
+    void setSearchQuery(long chatId, String query) {
+        screens.computeIfAbsent(chatId, ignored -> new Screen()).searchQuery = query;
+    }
+
     String showVideo(long chatId, Exercise exercise, String unavailable) {
         Screen screen = screens.computeIfAbsent(chatId, ignored -> new Screen());
         if (screen.preview != null && screen.preview.matches(exercise)) {
@@ -94,6 +106,7 @@ public class CatalogScreen {
     }
 
     public void close(long chatId, Integer keepMessageId) {
+        conversations.clear(chatId, ConversationStep.CATALOG_SEARCH);
         closeEditor(chatId);
         clearVideo(chatId);
         Screen screen = screens.remove(chatId);
@@ -126,6 +139,7 @@ public class CatalogScreen {
     private static class Screen {
         private Integer messageId;
         private Integer editorMessageId;
+        private String searchQuery;
         private Preview preview;
         private List<String> details = List.of();
         private final List<Integer> detailIds = new ArrayList<>();

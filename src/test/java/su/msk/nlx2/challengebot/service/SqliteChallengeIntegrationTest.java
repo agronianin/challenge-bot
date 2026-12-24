@@ -19,6 +19,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.HexFormat;
@@ -78,6 +79,7 @@ import su.msk.nlx2.challengebot.repository.CompletionRepository;
 import su.msk.nlx2.challengebot.repository.DayExerciseRepository;
 import su.msk.nlx2.challengebot.repository.ExerciseRepository;
 import su.msk.nlx2.challengebot.repository.ExerciseTypeRepository;
+import su.msk.nlx2.challengebot.repository.ProgramAdminRepository;
 import su.msk.nlx2.challengebot.repository.ProgramDayMessageRepository;
 import su.msk.nlx2.challengebot.repository.ProgramDayRepository;
 import su.msk.nlx2.challengebot.repository.ProgramParticipantRepository;
@@ -92,6 +94,7 @@ import su.msk.nlx2.challengebot.service.bot.catalog.ExerciseCatalogEditor;
 import su.msk.nlx2.challengebot.service.bot.conversation.ConversationService;
 import su.msk.nlx2.challengebot.service.bot.keyboard.AdminKeyboardFactory;
 import su.msk.nlx2.challengebot.service.bot.keyboard.ChallengeKeyboardFactory;
+import su.msk.nlx2.challengebot.service.bot.keyboard.ChallengeReviewKeyboard;
 import su.msk.nlx2.challengebot.service.bot.keyboard.ExerciseEditorKeyboard;
 import su.msk.nlx2.challengebot.service.bot.keyboard.ExerciseFeedbackKeyboard;
 import su.msk.nlx2.challengebot.service.bot.keyboard.UserKeyboardFactory;
@@ -151,6 +154,8 @@ class SqliteChallengeIntegrationTest {
     private UserRepository users;
     @Autowired
     private ProgramRepository programs;
+    @Autowired
+    private ProgramAdminRepository programAdmins;
     @Autowired
     private ProgramDayRepository days;
     @Autowired
@@ -251,9 +256,12 @@ class SqliteChallengeIntegrationTest {
     }
 
     // Во время рассылки 50 участникам другая запись проходит, а ручной и плановый запуски дают одну публикацию.
+    // Упражнение в группе подписано только названием, а в личке видны нагрузка и обычное описание.
     @Test
     void publishesOnceAndKeepsDatabaseWritableDuringDelivery() throws Exception {
         ProgramDay day = plannedDay();
+        String description = "Сделайте паузу в верхней точке #техника";
+        jdbc.update("UPDATE exercise SET comment = ? WHERE name = ?", description, EXERCISE_NAME);
         for (long telegramId = FIRST_USER; telegramId < FIRST_USER + 50; telegramId++) {
             addParticipant(day, addUser(telegramId), true);
         }
@@ -306,7 +314,7 @@ class SqliteChallengeIntegrationTest {
         });
         verify(telegram, times(1)).sendTextWithResult(eq(GROUP_CHAT), anyString());
         verify(telegram, times(1)).sendTextWithResult(eq(GROUP_CHAT), anyString(), any(Keyboard.class));
-        verify(telegram, times(1)).sendVideo(eq(GROUP_CHAT), any(), anyString());
+        verify(telegram).sendVideo(eq(GROUP_CHAT), any(), eq("<b>" + EXERCISE_NAME + "</b>"));
         verify(telegram, times(50)).sendVideo(anyLong(), any(), anyString(), anyString(), any());
         for (long telegramId = FIRST_USER; telegramId < FIRST_USER + 50; telegramId++) {
             verify(telegram).sendText(
@@ -315,7 +323,7 @@ class SqliteChallengeIntegrationTest {
                     argThat(markup -> markup instanceof InlineKeyboardMarkup inline
                             && ("complete_day:" + day.getId()).equals(inline.inlineKeyboard()[0][0].callbackData()))
             );
-            String caption = "<b>" + EXERCISE_NAME + "</b>\nCount: 3 reps";
+            String caption = "<b>" + EXERCISE_NAME + "</b>\nCount: 3 reps\n" + description;
             verify(telegram).sendVideo(
                     eq(telegramId),
                     any(),
@@ -348,14 +356,97 @@ class SqliteChallengeIntegrationTest {
         assertThat(dayExercises.findByProgramDay_IdOrderById(day.getId())).extracting(link -> link.getId()).containsExactly(firstExerciseLink);
     }
 
+    // За сутки оба администратора получают личный расчёт. Замена снимает подтверждение, а прежние кнопки теряют силу.
+    // Планировщик повторяет неудачную доставку и публикует день после срока, только когда подтверждены все актуальные версии.
+    @Test
+    void previewsPersonalExercisesAndPublishesOnlyTheApprovedVersions() {
+        ProgramDay day = plannedDay();
+        Program program = day.getProgram();
+        program.setExercisesPerDay(2);
+        program.setTimezone("Europe/Moscow");
+        program.setPostTime("09:00");
+        programs.save(program);
+        day.setDate(day.getDate().plusDays(2));
+        days.save(day);
+        int programId = program.getId();
+        Exercise regular = saveSelectionExercise("Дополнительное движение", null);
+        Exercise replacement = saveSelectionExercise("Другое движение", null);
+        replacement.setComment("Finish with [2*#] reps.");
+        exercises.save(replacement);
+        TgUser owner = addAdmin(FIRST_USER);
+        TgUser second = addAdmin(FIRST_USER + 1);
+        second.setMaxPullUps(18);
+        users.updateMaxPullUps(second);
+        TgUser outsider = addAdmin(FIRST_USER + 2);
+        TgUser participant = addUser(FIRST_USER + 3);
+        addParticipant(day, owner, true);
+        assertThat(challengeAdmin.adoptProgram(programId, owner)).isEqualTo(ProgramActionResult.SUCCESS);
+        assertThat(challengeAdmin.adoptProgram(programId, outsider)).isEqualTo(ProgramActionResult.NOT_FOUND);
+        assertThat(challengeAdmin.appointAdministrator(programId, owner, participant.getTgId())).isEqualTo(ProgramActionResult.NOT_FOUND);
+        assertThat(challengeAdmin.appointAdministrator(programId, owner, second.getTgId())).isEqualTo(ProgramActionResult.SUCCESS);
+        assertThat(challengeAdmin.appointAdministrator(programId, second, outsider.getTgId())).isEqualTo(ProgramActionResult.NOT_FOUND);
+        assertThat(challengeAdmin.findManageablePrograms(outsider)).isEmpty();
+        assertThat(challengeAdmin.pauseProgram(programId, outsider)).isEqualTo(ProgramActionResult.NOT_FOUND);
+        assertThat(challengeAdmin.deleteProgram(programId, outsider)).isEqualTo(ProgramActionResult.NOT_FOUND);
+        stubSuccessfulGroupMessages();
+        // Telegram присваивает каждому из двух видео группы свой идентификатор.
+        when(telegram.sendVideo(eq(GROUP_CHAT), any(), anyString())).thenReturn(new SentMessageInfo(12, null), new SentMessageInfo(14, null));
+        when(telegram.sendVideo(anyLong(), any(), anyString(), anyString(), any(InlineKeyboardMarkup.class)))
+                .thenReturn(new SentMessageInfo(25, null));
+        String ownerCaption = "<b>" + EXERCISE_NAME + "</b>\nCount: 3 reps";
+        String secondCaption = "<b>" + EXERCISE_NAME + "</b>\nCount: 9 reps";
+        when(telegram.sendVideo(eq(second.getTgId()), any(), eq(secondCaption), eq(secondCaption), any(InlineKeyboardMarkup.class)))
+                .thenReturn(new SentMessageInfo(null, null), new SentMessageInfo(26, null));
+
+        Instant publishAt = day.getDate().atTime(9, 0).atZone(ZoneId.of(program.getTimezone())).toInstant();
+        Instant previewAt = publishAt.minusSeconds(86_400);
+        dailyRunner.runDaily(programId, previewAt.minusSeconds(1));
+        verifyNoInteractions(telegram);
+        dailyRunner.runDaily(programId, previewAt);
+        dailyRunner.runDaily(programId, previewAt.plusSeconds(60));
+        List<DayExercise> selected = dayExercises.findByProgramDay_IdOrderById(day.getId());
+        assertThat(selected).hasSize(2);
+        DayExercise first = selected.getFirst();
+        DayExercise secondSlot = selected.getLast();
+        assertThat(secondSlot.getExercise().getId()).isEqualTo(regular.getId());
+        verify(telegram).sendVideo(eq(owner.getTgId()), any(), eq(ownerCaption), eq(ownerCaption), any(InlineKeyboardMarkup.class));
+        verify(telegram, times(2)).sendVideo(eq(second.getTgId()), any(), eq(secondCaption), eq(secondCaption), any(InlineKeyboardMarkup.class));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM exercise_preference", Integer.class)).isZero();
+
+        assertThat(dailyRunner.approveReview(first.getId(), 0, outsider)).isEqualTo(ProgramActionResult.NOT_FOUND);
+        assertThat(dailyRunner.replaceReview(secondSlot.getId(), 0, replacement.getId(), outsider)).isEqualTo(ProgramActionResult.NOT_FOUND);
+        assertThat(dailyRunner.approveReview(first.getId(), 0, second)).isEqualTo(ProgramActionResult.SUCCESS);
+        assertThat(dailyRunner.approveReview(first.getId(), 0, owner)).isEqualTo(ProgramActionResult.NO_CHANGES);
+        assertThat(dailyRunner.approveReview(secondSlot.getId(), 0, owner)).isEqualTo(ProgramActionResult.SUCCESS);
+        dailyRunner.runDaily(programId, previewAt.plusSeconds(120));
+        verify(telegram, never()).sendVideo(eq(GROUP_CHAT), any(), anyString());
+        assertThat(dailyRunner.replaceReview(secondSlot.getId(), 0, first.getExercise().getId(), second)).isEqualTo(ProgramActionResult.NOT_FOUND);
+        assertThat(dailyRunner.replaceReview(secondSlot.getId(), 0, replacement.getId(), second)).isEqualTo(ProgramActionResult.SUCCESS);
+        assertThat(dailyRunner.approveReview(secondSlot.getId(), 0, owner)).isEqualTo(ProgramActionResult.NOT_FOUND);
+
+        dailyRunner.runDaily(programId, publishAt);
+        verify(telegram, never()).sendVideo(eq(GROUP_CHAT), any(), anyString());
+        String replacementCaption = "<b>Другое движение</b>\nFinish with 20 reps.";
+        verify(telegram).sendVideo(eq(second.getTgId()), any(), eq(replacementCaption), eq(replacementCaption), any(InlineKeyboardMarkup.class));
+        assertThat(dailyRunner.approveReview(secondSlot.getId(), 1, owner)).isEqualTo(ProgramActionResult.SUCCESS);
+        // Просроченный день остаётся доступен планировщику после наступления следующей даты.
+        dailyRunner.runDaily(programId, publishAt.plusSeconds(86_400));
+        dailyRunner.runDaily(programId, publishAt.plusSeconds(86_460));
+        verify(telegram).sendVideo(eq(GROUP_CHAT), any(), eq("<b>Другое движение</b>"));
+        verify(telegram, times(2)).sendVideo(eq(owner.getTgId()), any(), eq(ownerCaption), eq(ownerCaption), any(InlineKeyboardMarkup.class));
+        assertThat(days.findById(day.getId()).orElseThrow().getStatus()).isEqualTo("published");
+        assertThat(dailyRunner.approveReview(secondSlot.getId(), 1, owner)).isEqualTo(ProgramActionResult.NOT_FOUND);
+    }
+
     // Перевыкладка старого дня без задания не создаёт новое задание задним числом.
     @Test
     void doesNotRegenerateAnAlreadyPublishedDay() {
         ProgramDay day = plannedDay();
+        TgUser admin = addAdmin(FIRST_USER);
         day.setStatus("published");
         days.save(day);
 
-        assertThat(dailyRunner.republishLastPublishedDay(day.getProgram().getId())).isEqualTo(ProgramActionResult.NO_CHANGES);
+        assertThat(dailyRunner.republishLastPublishedDay(day.getProgram().getId(), admin)).isEqualTo(ProgramActionResult.NO_CHANGES);
         assertThat(dayExercises.findByProgramDay_IdOrderById(day.getId())).isEmpty();
         verifyNoInteractions(telegram);
     }
@@ -715,6 +806,7 @@ class SqliteChallengeIntegrationTest {
     // Программа сохраняет проценты и коэффициенты двух циклов, включая отдых и первый день после него.
     @Test
     void createsProgramWithStoredLoadCoefficients() {
+        TgUser creator = addAdmin(FIRST_USER);
         saveSelectionExercise("Pull-ups", "1");
         saveSelectionExercise("Push-ups", "2");
         saveSelectionExercise("Core", null);
@@ -731,8 +823,9 @@ class SqliteChallengeIntegrationTest {
         session.setDailyGrowthPercent(BigDecimal.TEN);
         session.setRestRollbackPercent(BigDecimal.valueOf(35));
 
-        Program created = challengeAdmin.createProgram(session).orElseThrow();
+        Program created = challengeAdmin.createProgram(session, creator.getTgId()).orElseThrow();
         Program saved = programs.findById(created.getId()).orElseThrow();
+        assertThat(programAdmins.isOwner(saved.getId(), creator.getId())).isTrue();
         assertThat(saved.getDailyGrowthPercent()).isEqualByComparingTo("10");
         assertThat(saved.getRestRollbackPercent()).isEqualByComparingTo("35");
         // На третьем и шестом днях отдых вычитает 0,07. Следующая тренировка сохраняет этот коэффициент.
@@ -741,12 +834,14 @@ class SqliteChallengeIntegrationTest {
             LocalDate date = saved.getStartDate().plusDays(i);
             ProgramDay day = days.findByProgram_IdAndDate(saved.getId(), date).orElseThrow();
             assertThat(day.getLoadCoefficient()).as("day %s", i + 1).isEqualByComparingTo(expectedCoefficients.get(i));
+            assertThat(day.isReviewRequired()).isTrue();
         }
     }
 
     // Новый челлендж сохраняет уровень и три слота при полном каталоге.
     @Test
     void createsProgramWithSelectedDifficultyAndThreeExercises() {
+        TgUser creator = addAdmin(FIRST_USER);
         ConversationSession session = conversations.start(FIRST_USER, ConversationStep.CREATE_CHALLENGE_AWAIT_DIFFICULTY);
         session.setChatTgId(GROUP_CHAT);
         session.setChatTitle("Training group");
@@ -767,11 +862,11 @@ class SqliteChallengeIntegrationTest {
         Exercise first = saveSelectionExercise("Pull-ups", "1");
         Exercise regular = saveSelectionExercise("Core", null);
         saveSelectionExercise("Legs", null);
-        assertThat(challengeAdmin.createProgram(session)).isEmpty();
+        assertThat(challengeAdmin.createProgram(session, creator.getTgId())).isEmpty();
         assertThat(chats.findByTgChatId(GROUP_CHAT)).isEmpty();
 
         saveSelectionExercise("Push-ups", "2");
-        Program program = challengeAdmin.createProgram(session).orElseThrow();
+        Program program = challengeAdmin.createProgram(session, creator.getTgId()).orElseThrow();
         Program saved = programs.findById(program.getId()).orElseThrow();
         assertThat(saved.getDifficulty()).isEqualTo(5);
         assertThat(saved.getExercisesPerDay()).isEqualTo(3);
@@ -791,6 +886,7 @@ class SqliteChallengeIntegrationTest {
     // Мастер предлагает стандартные проценты, проверяет ввод и сохраняет подтверждённые настройки программы.
     @Test
     void createsProgramThroughAdminConversation() {
+        TgUser creator = addAdmin(FIRST_USER);
         saveSelectionExercise("Pull-ups", "1");
         saveSelectionExercise("Push-ups", "2");
         saveSelectionExercise("Core", null);
@@ -854,6 +950,7 @@ class SqliteChallengeIntegrationTest {
             assertThat(saved.getExercisesPerDay()).isEqualTo(3);
             assertThat(saved.getDailyGrowthPercent()).isEqualByComparingTo("7.25");
             assertThat(saved.getRestRollbackPercent()).isEqualByComparingTo("62.50");
+            assertThat(programAdmins.isOwner(saved.getId(), creator.getId())).isTrue();
         });
     }
 
@@ -906,6 +1003,12 @@ class SqliteChallengeIntegrationTest {
         user.setLocaleCode("en");
         user.setMaxPullUps(6);
         user.setMaxPushUps(12);
+        return users.save(user);
+    }
+
+    private TgUser addAdmin(long telegramId) {
+        TgUser user = addUser(telegramId);
+        user.setRole(UserRole.ADMIN);
         return users.save(user);
     }
 
@@ -965,7 +1068,8 @@ class SqliteChallengeIntegrationTest {
     @MapperScan("su.msk.nlx2.challengebot.repository")
     @Import({
             SqliteConfiguration.class, LocalizationConfig.class, BotMessages.class, DailyRunner.class, ExerciseSelector.class,
-            RepsCalculator.class, ChallengeKeyboardFactory.class, UserReminderService.class, UserService.class, CsvImporter.class,
+            RepsCalculator.class, ChallengeKeyboardFactory.class, ChallengeReviewKeyboard.class, ChallengeReviewService.class,
+            UserReminderService.class, UserService.class, CsvImporter.class,
             ExerciseFeedbackService.class, ExerciseAlternativeService.class, PersonalExerciseSender.class, ExerciseFeedbackKeyboard.class,
             ExerciseCatalogEditor.class, ExerciseEditorKeyboard.class, CatalogScreen.class, ConversationService.class, ChallengeAdminService.class,
             AdminKeyboardFactory.class, UserKeyboardFactory.class, ChallengeSummaryBuilder.class, MessageHandlerProvider.class,

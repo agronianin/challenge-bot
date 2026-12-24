@@ -22,6 +22,10 @@ public interface ProgramDayRepository {
 
     Optional<ProgramDay> findFirstByProgram_IdAndStatusOrderByDayIndexDesc(@Param("programId") Integer programId, @Param("status") String status);
 
+    void requireReviewFrom(@Param("programId") int programId, @Param("fromDate") LocalDate fromDate);
+
+    List<ProgramDay> findPlannedReviewsThrough(@Param("programId") int programId, @Param("throughDate") LocalDate throughDate);
+
     void deleteByProgram_Id(Integer programId);
 
     default ProgramDay save(ProgramDay programDay) {

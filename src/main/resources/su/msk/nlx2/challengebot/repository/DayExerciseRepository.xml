@@ -3,6 +3,8 @@
 <mapper namespace="su.msk.nlx2.challengebot.repository.DayExerciseRepository">
     <resultMap id="dayExercise" type="su.msk.nlx2.challengebot.model.DayExercise" autoMapping="false">
         <id property="id" column="id"/>
+        <result property="reviewRevision" column="review_revision"/>
+        <result property="reviewApproved" column="review_approved"/>
         <association property="programDay" column="program_day_id"
                      select="su.msk.nlx2.challengebot.repository.ProgramDayRepository.findById" fetchType="eager"/>
         <association property="exercise" column="exercise_id"
@@ -33,6 +35,43 @@
         WHERE d.program_id = #{programId} AND d.day_index &lt; #{dayIndex}
         ORDER BY d.day_index, e.id
     </select>
+
+    <sql id="reviewableAssignment">
+        id = #{id} AND review_revision = #{revision}
+        AND EXISTS (
+            SELECT 1 FROM program_day
+            WHERE id = day_exercise.program_day_id AND review_required = 1 AND status = 'planned'
+        )
+    </sql>
+
+    <update id="replaceForReview">
+        UPDATE day_exercise SET exercise_id = #{exerciseId}, review_revision = review_revision + 1, review_approved = 0
+        WHERE <include refid="reviewableAssignment"/>
+          AND NOT EXISTS (
+              SELECT 1 FROM day_exercise existing
+              WHERE existing.program_day_id = day_exercise.program_day_id AND existing.exercise_id = #{exerciseId}
+          )
+    </update>
+
+    <update id="approveForReview">
+        UPDATE day_exercise SET review_approved = 1
+        WHERE <include refid="reviewableAssignment"/> AND review_approved = 0
+    </update>
+
+    <select id="previewDelivered" resultType="boolean">
+        SELECT EXISTS (
+            SELECT 1 FROM day_exercise_preview
+            WHERE day_exercise_id = #{dayExerciseId} AND user_id = #{userId} AND review_revision = #{revision}
+        )
+    </select>
+
+    <insert id="recordPreviewDelivery">
+        INSERT INTO day_exercise_preview (day_exercise_id, user_id, review_revision)
+        SELECT id, #{userId}, review_revision
+        FROM day_exercise
+        WHERE id = #{dayExerciseId} AND review_revision = #{revision}
+        ON CONFLICT (day_exercise_id, user_id) DO UPDATE SET review_revision = excluded.review_revision
+    </insert>
 
     <insert id="insert" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
         <!-- Колонка reps обязательна в прежней схеме. Личная нагрузка рассчитывается при отправке. -->

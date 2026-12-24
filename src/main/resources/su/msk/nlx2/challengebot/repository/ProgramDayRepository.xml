@@ -7,6 +7,7 @@
         <result property="date" column="date" typeHandler="su.msk.nlx2.challengebot.repository.type.SqliteTemporalTypeHandler$Date"/>
         <result property="status" column="status"/>
         <result property="loadCoefficient" column="load_coefficient"/>
+        <result property="reviewRequired" column="review_required"/>
         <association property="program" column="program_id"
                      select="su.msk.nlx2.challengebot.repository.ProgramRepository.findById" fetchType="eager"/>
     </resultMap>
@@ -33,11 +34,24 @@
         ORDER BY day_index DESC LIMIT 1
     </select>
 
+    <update id="requireReviewFrom">
+        UPDATE program_day SET review_required = 1
+        WHERE program_id = #{programId} AND status = 'planned'
+          AND date >= #{fromDate,typeHandler=su.msk.nlx2.challengebot.repository.type.SqliteTemporalTypeHandler$Date}
+    </update>
+
+    <select id="findPlannedReviewsThrough" resultMap="programDay">
+        SELECT * FROM program_day
+        WHERE program_id = #{programId} AND status = 'planned' AND review_required = 1
+          AND date &lt;= #{throughDate,typeHandler=su.msk.nlx2.challengebot.repository.type.SqliteTemporalTypeHandler$Date}
+        ORDER BY date, day_index
+    </select>
+
     <insert id="insert" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
-        INSERT INTO program_day (day_index, date, status, program_id, load_coefficient)
+        INSERT INTO program_day (day_index, date, status, program_id, load_coefficient, review_required)
         VALUES (
             #{dayIndex}, #{date,typeHandler=su.msk.nlx2.challengebot.repository.type.SqliteTemporalTypeHandler$Date},
-            #{status}, #{program.id}, #{loadCoefficient}
+            #{status}, #{program.id}, #{loadCoefficient}, #{reviewRequired}
         )
     </insert>
 

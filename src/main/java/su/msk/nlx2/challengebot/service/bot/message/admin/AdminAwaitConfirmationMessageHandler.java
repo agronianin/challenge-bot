@@ -43,7 +43,7 @@ public class AdminAwaitConfirmationMessageHandler extends MessageHandler {
             return;
         }
         ConversationSession session = conversationService.find(context.tgUserId()).orElseThrow();
-        Program program = challengeAdminService.createProgram(session).orElse(null);
+        Program program = challengeAdminService.createProgram(session, context.tgUserId()).orElse(null);
         if (program == null) {
             messageSender.sendText(
                     context.privateChatId(),

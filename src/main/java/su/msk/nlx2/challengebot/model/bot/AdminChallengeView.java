@@ -11,6 +11,8 @@ public record AdminChallengeView(
         String timezone,
         int daysTotal,
         int difficulty,
-        ProgramStatus status
+        ProgramStatus status,
+        boolean unassigned,
+        boolean owner
 ) {
 }

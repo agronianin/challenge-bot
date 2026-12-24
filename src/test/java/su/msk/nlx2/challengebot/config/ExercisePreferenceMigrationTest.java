@@ -126,7 +126,7 @@ class ExercisePreferenceMigrationTest {
         createV2();
         try (HikariDataSource pool = open(url())) {
             JdbcTemplate db = new JdbcTemplate(pool);
-            assertThat(db.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(4);
+            assertThat(db.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(5);
             assertThat(db.queryForObject("SELECT count(*) FROM day_exercise", Integer.class)).isEqualTo(3);
             try (SqlSession session = openMapper(pool)) {
                 ExercisePreferenceRepository preferences = session.getMapper(ExercisePreferenceRepository.class);

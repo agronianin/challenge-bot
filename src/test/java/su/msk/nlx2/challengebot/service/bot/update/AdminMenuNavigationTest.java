@@ -13,6 +13,7 @@ import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.support.ResourceBundleMessageSource;
+import su.msk.nlx2.challengebot.model.TgUser;
 import su.msk.nlx2.challengebot.model.bot.SentMessageInfo;
 import su.msk.nlx2.challengebot.service.BotMessages;
 import su.msk.nlx2.challengebot.service.ChallengeAdminService;
@@ -44,11 +45,13 @@ class AdminMenuNavigationTest {
     // Пустой список заменяет открытое меню. Подпись и действие кнопки возврата указывают на раздел администратора.
     @Test
     void updatesExistingMenuWithBackButtonWhenNoChallenges() {
-        when(challenges.findManageablePrograms()).thenReturn(List.of());
+        TgUser admin = new TgUser();
+        admin.setLocale(Locale.forLanguageTag("ru"));
+        when(challenges.findManageablePrograms(admin)).thenReturn(List.of());
         String text = "📋 Список челленджей\n\nПока нет челленджей для управления.";
         when(sender.editText(eq(12L), eq(34), eq(text), any())).thenReturn(true);
 
-        privateChat.showManageChallenges(12L, 34, Locale.forLanguageTag("ru"));
+        privateChat.showManageChallenges(12L, 34, admin);
 
         ArgumentCaptor<InlineKeyboardMarkup> keyboard = ArgumentCaptor.forClass(InlineKeyboardMarkup.class);
         verify(sender).editText(eq(12L), eq(34), eq(text), keyboard.capture());

@@ -18,6 +18,7 @@ public class ConversationSession {
     private String chatTitle;
     private LocalDate startDate;
     private Integer daysTotal;
+    private Integer challengeAdminProgramId;
     private String postTime;
     private String timezone;
     private Integer difficulty = 3;

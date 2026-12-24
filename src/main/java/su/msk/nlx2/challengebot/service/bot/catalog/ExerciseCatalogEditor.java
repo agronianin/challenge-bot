@@ -24,6 +24,7 @@ import su.msk.nlx2.challengebot.repository.ExerciseRepository;
 import su.msk.nlx2.challengebot.repository.ExerciseTypeRepository;
 import su.msk.nlx2.challengebot.service.BotMessages;
 import su.msk.nlx2.challengebot.service.ExerciseAlternativeService;
+import su.msk.nlx2.challengebot.service.bot.ExerciseDescription;
 import su.msk.nlx2.challengebot.service.bot.MessageSender;
 import su.msk.nlx2.challengebot.service.bot.conversation.ConversationService;
 import su.msk.nlx2.challengebot.service.bot.keyboard.ExerciseEditorKeyboard;
@@ -120,6 +121,15 @@ public class ExerciseCatalogEditor {
         if (reply == null || !state.promptMessageId().equals(reply.messageId())) {
             renderField(chatId, context.locale(), state, "reply");
             return;
+        }
+        String text = context.text();
+        if (state.field() == ExerciseEditField.COMMENT && text != null && text.length() <= 700) {
+            Exercise exercise = state.exercise();
+            int amount = Boolean.TRUE.equals(exercise.getStaticReps()) ? exercise.getStaticRepsValue() : exercise.getDynamicBaseReps();
+            if (!ExerciseDescription.isValid(text, Math.max(1, amount))) {
+                renderField(chatId, context.locale(), state, "invalid.comment_formula");
+                return;
+            }
         }
         Integer updated = applyInput(context, state);
         if (updated == null) {

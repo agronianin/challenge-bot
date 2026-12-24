@@ -22,13 +22,13 @@ class LoadScheduleMigrationTest {
     @TempDir
     Path directory;
 
-    // V4 заполняет расписание, сохраняет выданные повторы и не перезаписывает правки после рестарта.
+    // V4 заполняет расписание, а V5 сохраняет выданные задания и порядок публикации старых программ.
     @Test
     void backfillsCoefficientsAndKeepsExistingAssignmentsOnRestart() throws Exception {
         String url = createV3();
         try (HikariDataSource pool = open(url)) {
             JdbcTemplate db = new JdbcTemplate(pool);
-            assertThat(db.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(4);
+            assertThat(db.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(5);
             assertThat(db.queryForObject("SELECT daily_growth_percent FROM program WHERE id = 1", String.class)).isEqualTo("5");
             assertThat(db.queryForObject("SELECT rest_rollback_percent FROM program WHERE id = 1", String.class)).isEqualTo("50");
             // После четырёх тренировок отдых вычитает 10 процентных пунктов, шестой день повторяет этот коэффициент.
@@ -41,6 +41,8 @@ class LoadScheduleMigrationTest {
                     WHERE program_id = 2 AND day_index IN (728, 800) ORDER BY day_index
                     """, String.class)).containsExactly("2538752849378828.607332325641", "10000000000000000.000000000000");
             assertThat(db.queryForObject("SELECT reps FROM day_exercise", Integer.class)).isEqualTo(19);
+            assertThat(db.queryForObject("SELECT count(*) FROM program_day WHERE review_required = 1", Integer.class)).isZero();
+            assertThat(db.queryForObject("SELECT count(*) FROM program_admin", Integer.class)).isZero();
             assertThat(db.queryForList("PRAGMA foreign_key_check")).isEmpty();
             db.update("UPDATE program SET daily_growth_percent = '2.75' WHERE id = 1");
             db.update("UPDATE program_day SET load_coefficient = '1.000000000001' WHERE id = 1");
@@ -65,6 +67,24 @@ class LoadScheduleMigrationTest {
                     SELECT count(*) FROM pragma_table_info('program')
                     WHERE name IN ('daily_growth_percent', 'rest_rollback_percent')
                     """, Integer.class)).isZero();
+            assertThat(db.queryForObject("SELECT reps FROM day_exercise", Integer.class)).isEqualTo(19);
+        }
+    }
+
+    // Если миграция V5 прерывается в конце, SQLite оставляет схему V4 и прежнее задание целиком.
+    @Test
+    void rollsBackReviewSchemaWhenTheDeliveryTableAlreadyExists() throws Exception {
+        String url = createV3();
+        try (Connection connection = DriverManager.getConnection(url); Statement sql = connection.createStatement()) {
+            ScriptUtils.executeSqlScript(connection, new ClassPathResource("db/sqlite/V4.sql"));
+            sql.execute("PRAGMA user_version = 4");
+            sql.execute("CREATE TABLE day_exercise_preview (placeholder TEXT)");
+            assertThatThrownBy(() -> open(url)).isInstanceOf(ScriptStatementFailedException.class);
+            JdbcTemplate db = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
+            assertThat(db.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(4);
+            assertThat(db.queryForObject("SELECT count(*) FROM sqlite_schema WHERE name = 'program_admin'", Integer.class)).isZero();
+            assertThat(db.queryForObject("SELECT count(*) FROM pragma_table_info('day_exercise') WHERE name = 'review_revision'", Integer.class))
+                    .isZero();
             assertThat(db.queryForObject("SELECT reps FROM day_exercise", Integer.class)).isEqualTo(19);
         }
     }

@@ -24,6 +24,8 @@ import su.msk.nlx2.challengebot.service.bot.catalog.CatalogScreen;
 import su.msk.nlx2.challengebot.service.bot.catalog.ExerciseCatalogEditor;
 import su.msk.nlx2.challengebot.service.bot.callback.admin.AdminMenuActionContext;
 import su.msk.nlx2.challengebot.service.bot.callback.admin.AdminMenuActionHandlerProvider;
+import su.msk.nlx2.challengebot.service.bot.callback.admin.ChallengeAdministrationActionHandler;
+import su.msk.nlx2.challengebot.service.bot.callback.admin.ChallengeReviewActionHandler;
 import su.msk.nlx2.challengebot.service.bot.callback.user.ExerciseCatalogActionHandler;
 import su.msk.nlx2.challengebot.service.bot.callback.user.ExerciseFeedbackActionHandler;
 import su.msk.nlx2.challengebot.service.bot.callback.user.UserMenuActionContext;
@@ -31,6 +33,7 @@ import su.msk.nlx2.challengebot.service.bot.callback.user.UserMenuActionHandlerP
 import su.msk.nlx2.challengebot.service.bot.context.BotRequestContextResolver;
 import su.msk.nlx2.challengebot.service.bot.keyboard.AdminKeyboardFactory;
 import su.msk.nlx2.challengebot.service.bot.keyboard.ChallengeKeyboardFactory;
+import su.msk.nlx2.challengebot.service.bot.keyboard.ChallengeReviewKeyboard;
 import su.msk.nlx2.challengebot.service.bot.keyboard.ExerciseCatalogKeyboardFactory;
 import su.msk.nlx2.challengebot.service.bot.keyboard.ExerciseFeedbackKeyboard;
 import su.msk.nlx2.challengebot.service.bot.keyboard.UserKeyboardFactory;
@@ -53,6 +56,8 @@ public class CallbackQueryUpdateHandler {
     private final PrivateChatUpdateHandler privateChatUpdateHandler;
     private final UserMenuActionHandlerProvider userMenuActionHandlerProvider;
     private final AdminMenuActionHandlerProvider adminMenuActionHandlerProvider;
+    private final ChallengeAdministrationActionHandler challengeAdministrationActionHandler;
+    private final ChallengeReviewActionHandler challengeReviewActionHandler;
     private final ExerciseCatalogActionHandler exerciseCatalogActionHandler;
     private final ExerciseFeedbackActionHandler exerciseFeedbackActionHandler;
 
@@ -99,6 +104,22 @@ public class CallbackQueryUpdateHandler {
         }
         boolean ownPrivateChat = privateChatId != null && privateChatId.equals(user.getTgId());
         boolean adminPrivateChat = ownPrivateChat && user.isAdmin();
+        if (data.startsWith(ChallengeReviewKeyboard.PREFIX)) {
+            if (adminPrivateChat) {
+                challengeReviewActionHandler.handle(callbackQuery, user);
+            } else {
+                bot.execute(new AnswerCallbackQuery(callbackQuery.id()));
+            }
+            return;
+        }
+        if (data.startsWith(AdminKeyboardFactory.CHALLENGE_ADMIN_CALLBACK_PREFIX)) {
+            if (adminPrivateChat) {
+                challengeAdministrationActionHandler.handle(callbackQuery, user);
+            } else {
+                bot.execute(new AnswerCallbackQuery(callbackQuery.id()));
+            }
+            return;
+        }
         if (ownPrivateChat && userMenuActionHandlerProvider.handles(data)) {
             Integer messageId = callbackQuery.maybeInaccessibleMessage().messageId();
             userMenuActionHandlerProvider.handle(data, new UserMenuActionContext(privateChatId, messageId, user));
@@ -225,20 +246,20 @@ public class CallbackQueryUpdateHandler {
             bot.execute(new AnswerCallbackQuery(callbackQuery.id()).text(botMessages.text(user.getLocale(), "admin.challenge.pause.not_found")));
             return;
         }
-        ProgramActionResult result = challengeAdminService.pauseProgram(challengeId);
+        ProgramActionResult result = dailyRunner.pauseProgram(challengeId, user);
         String text = switch (result) {
             case SUCCESS -> botMessages.text(user.getLocale(), "admin.challenge.pause.success", challengeId);
             case NO_CHANGES -> botMessages.text(user.getLocale(), "admin.challenge.pause.already_paused", challengeId);
             case NOT_FOUND -> botMessages.text(user.getLocale(), "admin.challenge.pause.not_found", challengeId);
         };
         bot.execute(new AnswerCallbackQuery(callbackQuery.id()).text(text));
-        privateChatUpdateHandler.showManageChallenges(chatId, callbackQuery.maybeInaccessibleMessage().messageId(), user.getLocale());
+        privateChatUpdateHandler.showManageChallenges(chatId, callbackQuery.maybeInaccessibleMessage().messageId(), user);
     }
 
     private void handleDeleteChallengeRequestCallback(CallbackQuery callbackQuery, TgUser user) {
         Long chatId = callbackQuery.maybeInaccessibleMessage().chat().id();
         Integer challengeId = parseId(callbackQuery.data(), AdminKeyboardFactory.CHALLENGE_DELETE_CALLBACK_PREFIX);
-        if (chatId == null || challengeId == null) {
+        if (chatId == null || challengeId == null || !challengeAdminService.canManageProgram(challengeId, user)) {
             bot.execute(new AnswerCallbackQuery(callbackQuery.id()).text(botMessages.text(user.getLocale(), "admin.challenge.delete.not_found")));
             return;
         }
@@ -254,19 +275,19 @@ public class CallbackQueryUpdateHandler {
             bot.execute(new AnswerCallbackQuery(callbackQuery.id()).text(botMessages.text(user.getLocale(), "admin.challenge.delete.not_found")));
             return;
         }
-        ProgramActionResult result = challengeAdminService.deleteProgram(challengeId);
+        ProgramActionResult result = dailyRunner.deleteProgram(challengeId, user);
         String text = result == ProgramActionResult.SUCCESS
                 ? botMessages.text(user.getLocale(), "admin.challenge.delete.success", challengeId)
                 : botMessages.text(user.getLocale(), "admin.challenge.delete.not_found", challengeId);
         bot.execute(new AnswerCallbackQuery(callbackQuery.id()).text(text));
-        privateChatUpdateHandler.showManageChallenges(chatId, callbackQuery.maybeInaccessibleMessage().messageId(), user.getLocale());
+        privateChatUpdateHandler.showManageChallenges(chatId, callbackQuery.maybeInaccessibleMessage().messageId(), user);
     }
 
     private void handleDeleteChallengeCancelCallback(CallbackQuery callbackQuery, TgUser user) {
         Long chatId = callbackQuery.maybeInaccessibleMessage().chat().id();
         bot.execute(new AnswerCallbackQuery(callbackQuery.id()).text(botMessages.text(user.getLocale(), "common.action_cancelled")));
         if (chatId != null) {
-            privateChatUpdateHandler.showManageChallenges(chatId, callbackQuery.maybeInaccessibleMessage().messageId(), user.getLocale());
+            privateChatUpdateHandler.showManageChallenges(chatId, callbackQuery.maybeInaccessibleMessage().messageId(), user);
         }
     }
 
@@ -277,14 +298,14 @@ public class CallbackQueryUpdateHandler {
             bot.execute(new AnswerCallbackQuery(callbackQuery.id()).text(botMessages.text(user.getLocale(), "admin.challenge.republish.not_found")));
             return;
         }
-        ProgramActionResult result = dailyRunner.republishLastPublishedDay(challengeId);
+        ProgramActionResult result = dailyRunner.republishLastPublishedDay(challengeId, user);
         String text = switch (result) {
             case SUCCESS -> botMessages.text(user.getLocale(), "admin.challenge.republish.success", challengeId);
             case NO_CHANGES -> botMessages.text(user.getLocale(), "admin.challenge.republish.no_published_day", challengeId);
             case NOT_FOUND -> botMessages.text(user.getLocale(), "admin.challenge.republish.not_found", challengeId);
         };
         bot.execute(new AnswerCallbackQuery(callbackQuery.id()).text(text));
-        privateChatUpdateHandler.showManageChallenges(chatId, callbackQuery.maybeInaccessibleMessage().messageId(), user.getLocale());
+        privateChatUpdateHandler.showManageChallenges(chatId, callbackQuery.maybeInaccessibleMessage().messageId(), user);
     }
 
     private Integer parseReminderId(String callbackData) {

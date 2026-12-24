@@ -153,8 +153,9 @@ public class PrivateChatUpdateHandler {
         );
     }
 
-    public void showManageChallenges(long chatId, Integer messageId, Locale locale) {
-        List<AdminChallengeView> challenges = challengeAdminService.findManageablePrograms();
+    public void showManageChallenges(long chatId, Integer messageId, TgUser user) {
+        Locale locale = user.getLocale();
+        List<AdminChallengeView> challenges = challengeAdminService.findManageablePrograms(user);
         String text = challenges.isEmpty() ? botMessages.text(locale, "admin.challenge.list.empty") : buildManageChallengesText(challenges, locale);
         showInlineMenu(chatId, messageId, text, adminKeyboardFactory.manageChallengesKeyboard(locale, challenges));
     }

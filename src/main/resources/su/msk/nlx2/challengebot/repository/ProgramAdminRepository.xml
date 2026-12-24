@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="su.msk.nlx2.challengebot.repository.ProgramAdminRepository">
+    <select id="hasAdministrators" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM program_admin WHERE program_id = #{programId})
+    </select>
+
+    <sql id="membership">
+        FROM program_admin admin
+        JOIN tg_user user ON user.id = admin.user_id
+        WHERE admin.program_id = #{programId} AND user.id = #{userId} AND user.role = 'ADMIN'
+    </sql>
+
+    <select id="isAdministrator" resultType="boolean">
+        SELECT EXISTS (SELECT 1 <include refid="membership"/>)
+    </select>
+
+    <select id="isOwner" resultType="boolean">
+        SELECT EXISTS (SELECT 1 <include refid="membership"/> AND admin.is_owner = 1)
+    </select>
+
+    <insert id="add">
+        INSERT INTO program_admin (program_id, user_id, is_owner)
+        SELECT #{programId}, id, #{owner}
+        FROM tg_user
+        WHERE id = #{userId} AND role = 'ADMIN'
+        ON CONFLICT DO NOTHING
+    </insert>
+
+    <select id="findAdministrators" resultMap="su.msk.nlx2.challengebot.repository.UserRepository.tgUser">
+        SELECT user.*
+        FROM program_admin admin
+        JOIN tg_user user ON user.id = admin.user_id
+        WHERE admin.program_id = #{programId} AND user.role = 'ADMIN'
+        ORDER BY admin.is_owner DESC, user.id
+    </select>
+</mapper>

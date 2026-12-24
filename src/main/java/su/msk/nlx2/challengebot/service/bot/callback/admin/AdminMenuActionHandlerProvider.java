@@ -10,7 +10,6 @@ public class AdminMenuActionHandlerProvider {
 
     public void register(AdminMenuActionHandler adminMenuActionHandler) {
         handlers.put(adminMenuActionHandler.callbackData(), adminMenuActionHandler);
-        adminMenuActionHandler.setHandlerProvider(this);
     }
 
     public boolean handles(String callbackData) {

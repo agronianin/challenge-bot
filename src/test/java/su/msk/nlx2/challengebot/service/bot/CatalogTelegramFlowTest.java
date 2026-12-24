@@ -1,5 +1,6 @@
 package su.msk.nlx2.challengebot.service.bot;
 
+import com.google.gson.JsonObject;
 import com.pengrad.telegrambot.TelegramBot;
 import com.pengrad.telegrambot.model.request.ForceReply;
 import com.pengrad.telegrambot.model.request.InlineKeyboardButton;
@@ -15,18 +16,22 @@ import java.util.List;
 import java.util.Locale;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.jdbc.Sql;
 import su.msk.nlx2.challengebot.model.TgUser;
 import su.msk.nlx2.challengebot.model.bot.SentMessageInfo;
 import su.msk.nlx2.challengebot.model.type.ChallengeJoinStatus;
 import su.msk.nlx2.challengebot.service.ChallengeParticipationService;
 import su.msk.nlx2.challengebot.service.DailyRunner;
 import su.msk.nlx2.challengebot.service.UserService;
+import su.msk.nlx2.challengebot.service.bot.keyboard.AdminKeyboardFactory;
+import su.msk.nlx2.challengebot.service.bot.keyboard.UserKeyboardFactory;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -74,7 +79,8 @@ class CatalogTelegramFlowTest {
         registry.add("challenge.bot.token", () -> "");
     }
 
-    // Администратор сохраняет описание из отдельного редактора. Карточка обновляется, видео остаётся, запрос и ответ удаляются.
+    // Администратор видит подсказку, получает ошибку для неверной формулы и сохраняет правильный шаблон.
+    // Карточка обновляется, видео остаётся, запрос и принятый ответ удаляются.
     // Редактор можно снова открыть с карточки и выключить упражнение, после чего участник не сможет его открыть.
     @Test
     void browsesAndChangesAvailabilityThroughTelegramButtons() {
@@ -109,10 +115,15 @@ class CatalogTelegramFlowTest {
         click(42, editComment, CATALOG_MESSAGE_ID, 42, "private");
         verify(sender, never()).sendTextWithResult(eq(42L), anyString(), any(ForceReply.class));
         click(42, editComment);
+        verify(sender).sendTextWithResult(eq(42L), contains("<code>#</code>"), any(ForceReply.class));
         verify(sender, times(2)).editText(eq(42L), eq(CATALOG_MESSAGE_ID), anyString(), any(InlineKeyboardMarkup.class));
-        message(42, "Новое описание", PROMPT_MESSAGE_ID);
-        assertThat(jdbc.queryForObject("SELECT comment FROM exercise WHERE id = 71", String.class)).isEqualTo("Новое описание");
-        verify(sender).editText(eq(42L), eq(CATALOG_MESSAGE_ID), contains("Новое описание"), any(InlineKeyboardMarkup.class));
+        message(42, "[#/0] повторений", PROMPT_MESSAGE_ID);
+        verify(sender).editText(eq(42L), eq(EDITOR_MESSAGE_ID), contains("Проверьте формулу"), any(InlineKeyboardMarkup.class));
+        assertThat(jdbc.queryForObject("SELECT comment FROM exercise WHERE id = 71", String.class)).isNull();
+        String template = "По # повторений, затем [2*#] повторений двумя ногами";
+        message(42, template, PROMPT_MESSAGE_ID);
+        assertThat(jdbc.queryForObject("SELECT comment FROM exercise WHERE id = 71", String.class)).isEqualTo(template);
+        verify(sender).editText(eq(42L), eq(CATALOG_MESSAGE_ID), contains(template), any(InlineKeyboardMarkup.class));
         verify(sender).deleteMessage(42L, EDITOR_MESSAGE_ID);
         verify(sender).deleteMessage(42L, PROMPT_MESSAGE_ID);
         verify(sender).deleteMessage(42L, 1);
@@ -246,15 +257,18 @@ class CatalogTelegramFlowTest {
                 """, String.class)).isEqualTo("1.25");
     }
 
-    // В личке после отдыха снижается общий прирост, а ручная динамическая замена получает тот же коэффициент дня.
+    // В личке описания исходного упражнения и замены подставляют рассчитанную нагрузку с учётом коэффициента дня до и после отдыха.
+    // Хештег сохраняется в описании вместе с рассчитанной нагрузкой.
     @Test
     void publishesRestAdjustedLoadForTheOriginalAndItsReplacement() {
         String today = LocalDate.now(ZoneOffset.UTC).toString();
         jdbc.update("INSERT INTO tg_user (id, tg_id, max_pull_ups, max_push_ups) VALUES (84, 84, 6, 12)");
-        jdbc.update("INSERT INTO exercise (id, name, base_reps, difficulty) VALUES (85, 'Простое движение', 80, 1)");
         jdbc.update("""
-                INSERT INTO exercise (id, name, base_reps, difficulty, alternative_exercise_id)
-                VALUES (86, 'Основное движение', 100, 3, 85)
+                INSERT INTO exercise (id, name, base_reps, difficulty, comment) VALUES (85, 'Простое движение', 80, 1, '# повторений')
+                """);
+        jdbc.update("""
+                INSERT INTO exercise (id, name, base_reps, difficulty, alternative_exercise_id, reps_unit, comment)
+                VALUES (86, 'Основное движение', 100, 3, 85, 'SEC', 'По # секунд, затем ещё [2*#] секунд. Угол < 90°. #техника')
                 """);
         jdbc.update("INSERT INTO exercise_type_link (exercise_id, type_name) VALUES (85, 'пресс'), (86, 'пресс')");
         jdbc.update("INSERT INTO chat (tg_chat_id) VALUES (-87)");
@@ -277,7 +291,8 @@ class CatalogTelegramFlowTest {
         }).when(sender).sendVideo(eq(84L), any(), anyString(), anyString(), any(InlineKeyboardMarkup.class));
 
         assertThat(daily.sendCurrentPublishedDayToUser(87, participant, locale)).isTrue();
-        verify(sender).sendVideo(eq(84L), any(), contains("Количество: 116"), anyString(), any(InlineKeyboardMarkup.class));
+        String firstCaption = "<b>Основное движение</b>\nПо 116 секунд, затем ещё 232 секунд. Угол &lt; 90°. #техника";
+        verify(sender).sendVideo(eq(84L), any(), eq(firstCaption), eq(firstCaption), any(InlineKeyboardMarkup.class));
 
         jdbc.update("UPDATE program_day SET date = date(?, '-2 day') WHERE id = 88", today);
         jdbc.update("""
@@ -286,11 +301,12 @@ class CatalogTelegramFlowTest {
                 """, today);
         jdbc.update("INSERT INTO day_exercise (id, program_day_id, exercise_id, reps) VALUES (91, 90, 86, 0)");
         assertThat(daily.sendCurrentPublishedDayToUser(87, participant, locale)).isTrue();
-        verify(sender).sendVideo(eq(84L), any(), contains("Количество: 106"), anyString(), any(InlineKeyboardMarkup.class));
+        String afterRest = "<b>Основное движение</b>\nПо 106 секунд, затем ещё 212 секунд. Угол &lt; 90°. #техника";
+        verify(sender).sendVideo(eq(84L), any(), eq(afterRest), eq(afterRest), any(InlineKeyboardMarkup.class));
         click(84, button("Очень тяжело"));
         click(84, button("Нет"));
         click(84, button("Попробовать: Простое движение"));
-        verify(sender).sendVideo(eq(84L), any(), contains("Количество: 85"), anyString(), any(InlineKeyboardMarkup.class));
+        verify(sender).sendVideo(eq(84L), any(), contains("85 повторений"), contains("85 повторений"), any(InlineKeyboardMarkup.class));
     }
 
     // Администратор читает описания групп, подтверждает назначение и очистку, а служебные группы доступны только для просмотра.
@@ -444,10 +460,127 @@ class CatalogTelegramFlowTest {
         assertThat(buttonLabels()).contains("📚 Каталог упражнений").doesNotContain("✕ Сбросить поиск");
     }
 
+    // Владелец принимает старый челлендж и назначает соадминистратора через выбор Telegram.
+    // Ответ от другого запроса и обычный пользователь не меняют права.
+    @Test
+    void appointsChallengeAdminThroughTheScopedUserPicker() {
+        int owner = 12801;
+        int colleague = 12802;
+        int participant = 12803;
+        jdbc.update("""
+                INSERT INTO tg_user(id, tg_id, max_pull_ups, max_push_ups, role) VALUES
+                    (12801, 12801, 5, 12, 'ADMIN'), (12802, 12802, 8, 15, 'ADMIN'), (12803, 12803, 5, 9, 'USER')
+                """);
+        jdbc.update("INSERT INTO chat(tg_chat_id, title) VALUES (-12810, 'Старый челлендж'), (-12811, 'Чужой челлендж')");
+        jdbc.update("""
+                INSERT INTO program(id, chat_tg_id, days_total, start_date, post_time, timezone, status) VALUES
+                    (12810, -12810, 1, '2026-01-01', '12:00', 'UTC', 'PAUSED'),
+                    (12811, -12811, 1, '2026-01-01', '12:00', 'UTC', 'PAUSED')
+                """);
+        jdbc.update("INSERT INTO program_admin(program_id, user_id, is_owner) VALUES (12811, 12802, 1)");
+        captureInlineKeyboard();
+        start(owner);
+        click(owner, UserKeyboardFactory.USER_MENU_OPEN_ADMIN_SECTION_CALLBACK);
+        click(owner, AdminKeyboardFactory.ADMIN_MENU_MANAGE_CHALLENGES_CALLBACK);
+        assertThat(buttons()).noneMatch(button -> button.callbackData().endsWith(":12811"));
+        click(owner, callbackEnding(":adopt:12810"));
+        assertThat(jdbc.queryForObject("SELECT user_id FROM program_admin WHERE program_id = 12810 AND is_owner = 1", Integer.class))
+                .isEqualTo(owner);
+
+        click(owner, callbackEnding(":appoint:12810"));
+        shareUser(owner, -12811, colleague);
+        shareUser(owner, -12810, participant);
+        assertThat(jdbc.queryForList("SELECT user_id FROM program_admin WHERE program_id = 12810 ORDER BY user_id", Integer.class))
+                .containsExactly(owner);
+        assertThat(users.getRequiredByTgId((long) participant).isAdmin()).isFalse();
+
+        shareUser(owner, -12810, colleague);
+        assertThat(jdbc.queryForList("SELECT user_id FROM program_admin WHERE program_id = 12810 ORDER BY user_id", Integer.class))
+                .containsExactly(owner, colleague);
+        start(colleague);
+        click(colleague, UserKeyboardFactory.USER_MENU_OPEN_ADMIN_SECTION_CALLBACK);
+        click(colleague, AdminKeyboardFactory.ADMIN_MENU_MANAGE_CHALLENGES_CALLBACK);
+        assertThat(buttons()).anyMatch(button -> button.callbackData().equals("challenge_delete:12810"))
+                .noneMatch(button -> button.callbackData().equals("challenge_admin:appoint:12810"));
+    }
+
     private void assertMaxima(long tgId, Integer pullUps, Integer pushUps) {
         TgUser user = users.getRequiredByTgId(tgId);
         assertThat(user.getMaxPullUps()).isEqualTo(pullUps);
         assertThat(user.getMaxPushUps()).isEqualTo(pushUps);
+    }
+
+    // В личке один администратор подтверждает, а второй меняет упражнение и подтверждает новую версию.
+    // Кнопки из группы, от чужого администратора и из прежнего предпросмотра состояние не меняют.
+    @Test
+    @Sql(statements = {
+            "DELETE FROM day_exercise WHERE id = 12914",
+            "DELETE FROM program_day WHERE id = 12911",
+            "DELETE FROM program WHERE id = 12910",
+            "DELETE FROM exercise WHERE id IN (12912, 12913)",
+            "DELETE FROM chat WHERE tg_chat_id = -12910",
+            "DELETE FROM tg_user WHERE id IN (12901, 12902, 12903)"
+    }, executionPhase = Sql.ExecutionPhase.AFTER_TEST_METHOD)
+    void reviewsAnExerciseThroughThePrivateTelegramButtons() {
+        int owner = 12901;
+        int colleague = 12902;
+        int outsider = 12903;
+        jdbc.update("""
+                INSERT INTO tg_user (id, tg_id, max_pull_ups, max_push_ups, role) VALUES
+                    (12901, 12901, 5, 12, 'ADMIN'), (12902, 12902, 8, 15, 'ADMIN'), (12903, 12903, 2, 4, 'ADMIN')
+                """);
+        jdbc.update("INSERT INTO chat(tg_chat_id, title) VALUES (-12910, 'Проверка задания')");
+        jdbc.update("""
+                INSERT INTO program (id, chat_tg_id, days_total, start_date, post_time, timezone, status)
+                VALUES (12910, -12910, 1, '2099-01-01', '12:00', 'UTC', 'SCHEDULED')
+                """);
+        jdbc.update("INSERT INTO program_admin (program_id, user_id, is_owner) VALUES (12910, 12901, 1), (12910, 12902, 0)");
+        jdbc.update("""
+                INSERT INTO program_day (id, program_id, day_index, date, review_required) VALUES (12911, 12910, 1, '2099-01-01', 1)
+                """);
+        jdbc.update("INSERT INTO exercise (id, name, base_reps) VALUES (12912, 'Движение дня', 8), (12913, 'Движение на замену', 12)");
+        jdbc.update("INSERT INTO day_exercise (id, program_day_id, exercise_id, reps) VALUES (12914, 12911, 12912, 0)");
+        captureInlineKeyboard();
+        click(owner, "review:12914:0:approve", -12910, "supergroup");
+        click(outsider, "review:12914:0:approve");
+        assertThat(jdbc.queryForObject("SELECT review_approved FROM day_exercise WHERE id = 12914", Boolean.class)).isFalse();
+
+        click(owner, "review:12914:0:approve");
+        assertThat(jdbc.queryForObject("SELECT review_approved FROM day_exercise WHERE id = 12914", Boolean.class)).isTrue();
+        click(colleague, "review:12914:0:options");
+        click(colleague, button("Движение на замену"));
+        assertThat(jdbc.queryForObject("SELECT exercise_id FROM day_exercise WHERE id = 12914", Integer.class)).isEqualTo(12913);
+        click(owner, "review:12914:0:approve");
+        assertThat(jdbc.queryForObject("SELECT review_approved FROM day_exercise WHERE id = 12914", Boolean.class)).isFalse();
+        click(colleague, "review:12914:1:approve");
+        assertThat(jdbc.queryForObject("SELECT review_approved FROM day_exercise WHERE id = 12914", Boolean.class)).isTrue();
+    }
+
+    // Нажатие «Начать челлендж» отправляет клавиатуру выбора группы, а ответ Telegram переводит мастер на ввод длительности.
+    @Test
+    void startsChallengeCreationFromTheAdminMenu() {
+        int admin = 13001;
+        jdbc.update("INSERT INTO tg_user (tg_id, max_pull_ups, max_push_ups, role) VALUES (13001, 5, 12, 'ADMIN')");
+        captureInlineKeyboard();
+        start(admin);
+        click(admin, UserKeyboardFactory.USER_MENU_OPEN_ADMIN_SECTION_CALLBACK);
+        assertThat(buttons()).anyMatch(button -> AdminKeyboardFactory.ADMIN_MENU_START_CHALLENGE_CALLBACK.equals(button.callbackData()));
+        when(sender.sendTextWithResult(eq((long) admin), anyString(), any(ReplyKeyboardMarkup.class)))
+                .thenReturn(new SentMessageInfo(PROMPT_MESSAGE_ID, null));
+        click(admin, AdminKeyboardFactory.ADMIN_MENU_START_CHALLENGE_CALLBACK);
+        ArgumentCaptor<ReplyKeyboardMarkup> prompt = ArgumentCaptor.forClass(ReplyKeyboardMarkup.class);
+        verify(sender).sendTextWithResult(eq((long) admin), contains("групповой чат"), prompt.capture());
+        JsonObject firstButton = BotUtils.GSON.toJsonTree(prompt.getValue()).getAsJsonObject().getAsJsonArray("keyboard")
+                .get(0).getAsJsonArray().get(0).getAsJsonObject();
+        assertThat(firstButton.getAsJsonObject("request_chat").get("request_id").getAsInt()).isEqualTo(AdminKeyboardFactory.REQUEST_ID_SELECT_CHAT);
+
+        // Имитируем ответ от самого Telegram после выбора группы пользователем.
+        String selection = """
+                {"update_id":4,"message":{"message_id":6,"date":1,"from":{"id":%d,"first_name":"Demo"},
+                "chat":{"id":%d,"type":"private"},"chat_shared":{"request_id":%d,"chat_id":-13010,"title":"Тестовая группа"}}}
+                """.formatted(admin, admin, AdminKeyboardFactory.REQUEST_ID_SELECT_CHAT);
+        updates.process(List.of(BotUtils.parseUpdate(selection)));
+        verify(sender).sendText(eq((long) admin), contains("длительность"), any(ReplyKeyboardMarkup.class));
     }
 
     private void captureInlineKeyboard() {
@@ -495,6 +628,14 @@ class CatalogTelegramFlowTest {
 
     private void click(int user, String callback) {
         click(user, callback, user, "private");
+    }
+
+    private void shareUser(int actor, int requestId, int selectedUser) {
+        String json = """
+                {"update_id":3,"message":{"message_id":6,"date":1,"from":{"id":%d,"first_name":"Demo"},
+                "chat":{"id":%d,"type":"private"},"users_shared":{"request_id":%d,"users":[{"user_id":%d}]}}}
+                """.formatted(actor, actor, requestId, selectedUser);
+        updates.process(List.of(BotUtils.parseUpdate(json)));
     }
 
     private void click(int user, String callback, long chatId, String chatType) {

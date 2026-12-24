@@ -7,6 +7,7 @@ import com.pengrad.telegrambot.model.request.KeyboardButtonRequestChat;
 import com.pengrad.telegrambot.model.request.KeyboardButtonRequestUsers;
 import com.pengrad.telegrambot.model.request.ReplyKeyboardMarkup;
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Locale;
 import lombok.RequiredArgsConstructor;
 import su.msk.nlx2.challengebot.model.bot.AdminChallengeView;
@@ -29,6 +30,7 @@ public class AdminKeyboardFactory {
     public static final String CHALLENGE_DELETE_CONFIRM_CALLBACK_PREFIX = "challenge_delete_confirm:";
     public static final String CHALLENGE_DELETE_CANCEL_CALLBACK_PREFIX = "challenge_delete_cancel:";
     public static final String CHALLENGE_REPUBLISH_LAST_DAY_CALLBACK_PREFIX = "challenge_republish_last_day:";
+    public static final String CHALLENGE_ADMIN_CALLBACK_PREFIX = "challenge_admin:";
     private static final String[] TIMEZONE_ROW_1 = {"Europe/Moscow", "Europe/Kaliningrad"};
     private static final String[] TIMEZONE_ROW_2 = {"Asia/Yekaterinburg", "Asia/Novosibirsk"};
     private static final String[] TIMEZONE_ROW_3 = {"Asia/Krasnoyarsk", "Asia/Irkutsk"};
@@ -43,7 +45,19 @@ public class AdminKeyboardFactory {
     }
 
     public ReplyKeyboardMarkup addAdminKeyboard(Locale locale) {
-        KeyboardButtonRequestUsers requestUsers = new KeyboardButtonRequestUsers(REQUEST_ID_ADD_ADMIN)
+        return selectAdminKeyboard(locale, REQUEST_ID_ADD_ADMIN);
+    }
+
+    public ReplyKeyboardMarkup addChallengeAdminKeyboard(Locale locale, int programId) {
+        return selectAdminKeyboard(locale, challengeAdminRequestId(programId));
+    }
+
+    public static int challengeAdminRequestId(int programId) {
+        return -programId;
+    }
+
+    private ReplyKeyboardMarkup selectAdminKeyboard(Locale locale, int requestId) {
+        KeyboardButtonRequestUsers requestUsers = new KeyboardButtonRequestUsers(requestId)
                 .userIsBot(false)
                 .maxQuantity(1)
                 .requestName(true)
@@ -105,9 +119,16 @@ public class AdminKeyboardFactory {
                 );
     }
 
-    public InlineKeyboardMarkup manageChallengesKeyboard(Locale locale, java.util.List<AdminChallengeView> challenges) {
+    public InlineKeyboardMarkup manageChallengesKeyboard(Locale locale, List<AdminChallengeView> challenges) {
         InlineKeyboardMarkup markup = new InlineKeyboardMarkup();
         for (AdminChallengeView challenge : challenges) {
+            if (challenge.unassigned()) {
+                markup.addRow(new InlineKeyboardButton(botMessages.text(locale, "admin.challenge.adopt_button", challenge.id()))
+                        .callbackData(CHALLENGE_ADMIN_CALLBACK_PREFIX + "adopt:" + challenge.id()));
+            } else if (challenge.owner()) {
+                markup.addRow(new InlineKeyboardButton(botMessages.text(locale, "admin.challenge.appoint_button", challenge.id()))
+                        .callbackData(CHALLENGE_ADMIN_CALLBACK_PREFIX + "appoint:" + challenge.id()));
+            }
             if (challenge.status() != ProgramStatus.PAUSED) {
                 markup.addRow(
                         new InlineKeyboardButton(botMessages.text(locale, "admin.challenge.pause_button", challenge.id()))

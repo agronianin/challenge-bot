@@ -16,6 +16,14 @@ public interface DayExerciseRepository {
 
     List<PastExercise> findPriorExercises(@Param("programId") Integer programId, @Param("dayIndex") int dayIndex);
 
+    int replaceForReview(@Param("id") int id, @Param("revision") int revision, @Param("exerciseId") int exerciseId);
+
+    int approveForReview(@Param("id") int id, @Param("revision") int revision);
+
+    boolean previewDelivered(@Param("dayExerciseId") int dayExerciseId, @Param("userId") int userId, @Param("revision") int revision);
+
+    void recordPreviewDelivery(@Param("dayExerciseId") int dayExerciseId, @Param("userId") int userId, @Param("revision") int revision);
+
     void deleteByProgramDay_Program_Id(Integer programId);
 
     default DayExercise save(DayExercise dayExercise) {

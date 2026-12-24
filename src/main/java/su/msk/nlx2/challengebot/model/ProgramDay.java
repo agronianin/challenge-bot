@@ -22,6 +22,8 @@ public class ProgramDay {
 
     private BigDecimal loadCoefficient = BigDecimal.ONE;
 
+    private boolean reviewRequired;
+
     public boolean isRestDay() {
         return program.trainingDayIndex(dayIndex) == program.trainingDayIndex(dayIndex - 1);
     }

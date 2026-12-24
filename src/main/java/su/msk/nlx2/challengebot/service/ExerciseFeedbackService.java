@@ -1,7 +1,10 @@
 package su.msk.nlx2.challengebot.service;
 
 import java.math.BigDecimal;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -29,12 +32,35 @@ public class ExerciseFeedbackService {
     @Transactional
     public PersonalExercise issue(DayExercise assignment, TgUser user) {
         Exercise original = assignment.getExercise();
-        Exercise exercise = resolve(original, assignment.getId(), user, new HashSet<>()).orElse(null);
+        Exercise exercise = resolveAssignment(assignment, user);
         boolean substituted = exercise == null || !exercise.getId().equals(original.getId());
         if (substituted) {
             preferences.retirePreviousAssignment(user.getId(), original.getId(), assignment.getId());
         }
         return exercise == null ? null : issue(assignment, exercise, user, substituted);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<Integer, PersonalExercise> preview(List<DayExercise> dayExercises, TgUser user) {
+        Set<Integer> scheduled = new HashSet<>();
+        dayExercises.forEach(assignment -> scheduled.add(assignment.getExercise().getId()));
+        Set<Integer> shown = new HashSet<>();
+        Map<Integer, PersonalExercise> previews = new HashMap<>();
+        for (DayExercise assignment : dayExercises) {
+            Exercise exercise = resolveAssignment(assignment, user);
+            if (exercise == null) {
+                continue;
+            }
+            boolean replacement = !exercise.getId().equals(assignment.getExercise().getId());
+            if ((!replacement || !scheduled.contains(exercise.getId())) && shown.add(exercise.getId())) {
+                previews.put(assignment.getId(), describe(assignment, exercise, user, replacement));
+            }
+        }
+        return previews;
+    }
+
+    private Exercise resolveAssignment(DayExercise assignment, TgUser user) {
+        return resolve(assignment.getExercise(), assignment.getId(), user, new HashSet<>()).orElse(null);
     }
 
     public boolean isPending(int assignmentId, int exerciseId, TgUser user) {
@@ -85,6 +111,10 @@ public class ExerciseFeedbackService {
         if (preferences.issue(user.getId(), exercise.getId(), assignment.getId()) == 0) {
             return null;
         }
+        return describe(assignment, exercise, user, replacement);
+    }
+
+    private PersonalExercise describe(DayExercise assignment, Exercise exercise, TgUser user, boolean replacement) {
         BigDecimal multiplier = preference(exercise, user).multiplier();
         int reps = repsCalculator.calculatePersonalReps(exercise, assignment.getProgramDay(), user, multiplier);
         return new PersonalExercise(exercise, reps, replacement);

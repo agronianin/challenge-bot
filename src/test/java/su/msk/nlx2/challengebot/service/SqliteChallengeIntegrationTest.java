@@ -559,7 +559,8 @@ class SqliteChallengeIntegrationTest {
         verify(telegram).editText(
                 eq(FIRST_USER),
                 eq(49),
-                argThat(text -> text.startsWith("Description\nCurrent value: A &lt; B &amp; C ") && text.endsWith("…") && !text.contains("конец")),
+                argThat(text -> text.startsWith("📝 Description\nCurrent value: A &lt; B &amp; C ")
+                        && text.endsWith("…") && !text.contains("конец")),
                 any(InlineKeyboardMarkup.class)
         );
         assertThat(exercises.findById(exercise.getId()).orElseThrow().getComment()).isEqualTo(comment);
@@ -579,7 +580,7 @@ class SqliteChallengeIntegrationTest {
         editor.handle(FIRST_USER, user, "xed:" + menu.token() + ":difficulty");
 
         ArgumentCaptor<InlineKeyboardMarkup> keyboard = ArgumentCaptor.forClass(InlineKeyboardMarkup.class);
-        verify(telegram).editText(eq(FIRST_USER), eq(49), eq("Difficulty\nCurrent value: 3"), keyboard.capture());
+        verify(telegram).editText(eq(FIRST_USER), eq(49), eq("📊 Difficulty\nCurrent value: 3"), keyboard.capture());
         ExerciseEditState field = conversations.find(FIRST_USER).orElseThrow().getExerciseEdit();
         assertThat(field.promptMessageId()).isNull();
         assertThat(keyboard.getValue().inlineKeyboard()[0]).extracting(InlineKeyboardButton::text)
@@ -649,7 +650,10 @@ class SqliteChallengeIntegrationTest {
         ExerciseEditState firstMenu = conversations.find(FIRST_USER).orElseThrow().getExerciseEdit();
         editor.handle(FIRST_USER, user, "xed:" + firstMenu.token() + ":video");
         verify(telegram).editText(
-                eq(FIRST_USER), eq(49), eq("Video\nCurrent value: Telegram video\nvideos/old.mp4"), any(InlineKeyboardMarkup.class)
+                eq(FIRST_USER),
+                eq(49),
+                eq("🎥 Video\nCurrent value: Telegram video\nvideos/old.mp4"),
+                any(InlineKeyboardMarkup.class)
         );
         verify(telegram).sendTextWithResult(eq(FIRST_USER), argThat(text -> text.contains("./videos/example.mp4")), any(ForceReply.class));
         ExerciseEditState firstPrompt = conversations.find(FIRST_USER).orElseThrow().getExerciseEdit();
@@ -801,7 +805,7 @@ class SqliteChallengeIntegrationTest {
         submitAdminMessage(session, "UTC");
         assertThat(session.getStep()).isEqualTo(ConversationStep.CREATE_CHALLENGE_AWAIT_DIFFICULTY);
         ArgumentCaptor<Keyboard> keyboard = ArgumentCaptor.forClass(Keyboard.class);
-        verify(telegram).sendText(eq(FIRST_USER), argThat(text -> text.startsWith("Choose a difficulty from 1 to 5")), keyboard.capture());
+        verify(telegram).sendText(eq(FIRST_USER), argThat(text -> text.startsWith("🚀 Program difficulty")), keyboard.capture());
         JsonArray rows = BotUtils.GSON.toJsonTree(keyboard.getValue()).getAsJsonObject().getAsJsonArray("keyboard");
         assertThat(rows.get(0).getAsJsonArray()).extracting(button -> button.getAsJsonObject().get("text").getAsString())
                 .containsExactly("1", "2", "3", "4", "5");
@@ -810,13 +814,13 @@ class SqliteChallengeIntegrationTest {
             submitAdminMessage(session, invalid);
             assertThat(session.getStep()).isEqualTo(ConversationStep.CREATE_CHALLENGE_AWAIT_DIFFICULTY);
         }
-        verify(telegram, times(2)).sendText(eq(FIRST_USER), eq("Enter a number from 1 to 5."), any(Keyboard.class));
+        verify(telegram, times(2)).sendText(eq(FIRST_USER), eq("🚀 Program difficulty\n\nEnter a number from 1 to 5."), any(Keyboard.class));
         submitAdminMessage(session, "5");
         assertThat(session.getStep()).isEqualTo(ConversationStep.CREATE_CHALLENGE_AWAIT_TYPES_PER_DAY);
         submitAdminMessage(session, "2");
         submitAdminMessage(session, "0");
         assertThat(session.getStep()).isEqualTo(ConversationStep.CREATE_CHALLENGE_AWAIT_DAILY_GROWTH);
-        verify(telegram).sendText(eq(FIRST_USER), argThat(text -> text.startsWith("Increase per training day")), keyboard.capture());
+        verify(telegram).sendText(eq(FIRST_USER), argThat(text -> text.startsWith("🚀 Load increase")), keyboard.capture());
         rows = BotUtils.GSON.toJsonTree(keyboard.getValue()).getAsJsonObject().getAsJsonArray("keyboard");
         assertThat(rows.get(0).getAsJsonArray().get(0).getAsJsonObject().get("text").getAsString()).isEqualTo("5");
 
@@ -827,7 +831,7 @@ class SqliteChallengeIntegrationTest {
         }
         submitAdminMessage(session, "7,25");
         assertThat(session.getStep()).isEqualTo(ConversationStep.CREATE_CHALLENGE_AWAIT_REST_ROLLBACK);
-        verify(telegram).sendText(eq(FIRST_USER), argThat(text -> text.startsWith("Rollback after a rest day")), keyboard.capture());
+        verify(telegram).sendText(eq(FIRST_USER), argThat(text -> text.startsWith("🚀 Load rollback")), keyboard.capture());
         rows = BotUtils.GSON.toJsonTree(keyboard.getValue()).getAsJsonObject().getAsJsonArray("keyboard");
         assertThat(rows.get(0).getAsJsonArray().get(0).getAsJsonObject().get("text").getAsString()).isEqualTo("50");
         submitAdminMessage(session, "101");
@@ -836,7 +840,8 @@ class SqliteChallengeIntegrationTest {
         assertThat(session.getStep()).isEqualTo(ConversationStep.CREATE_CHALLENGE_AWAIT_CONFIRMATION);
         verify(telegram).sendText(
                 eq(FIRST_USER),
-                argThat(text -> text.contains("Difficulty: 5") && text.contains("Exercises per day: 3")
+                argThat(text -> text.startsWith("🚀 Check challenge parameters")
+                        && text.contains("Difficulty: 5") && text.contains("Exercises per day: 3")
                         && text.contains("Increase per training day (%): 7.25") && text.contains("Rollback after a rest day (%): 62.5")),
                 any(Keyboard.class)
         );

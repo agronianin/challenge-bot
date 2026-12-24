@@ -38,9 +38,6 @@ public class ExerciseEditorKeyboard {
     }
 
     public String fieldLabel(Locale locale, ExerciseEditField field) {
-        if (field == ExerciseEditField.FIXED) {
-            return messages.text(locale, "catalog.fixed_value");
-        }
         return messages.text(locale, "editor.field." + field.key());
     }
 

@@ -49,9 +49,9 @@ class CatalogTelegramFlowTest {
     private static final int EDITOR_MESSAGE_ID = 3;
     private static final int PROMPT_MESSAGE_ID = 4;
     private static final int VIDEO_MESSAGE_ID = 5;
-    private static final String PULL_UPS_PROMPT = "прямо сейчас прыгни на ближайший турник и подтягивайся, "
+    private static final String PULL_UPS_PROMPT = "⬆️ Максимум подтягиваний\n\nПрямо сейчас прыгни на ближайший турник и подтягивайся, "
             + "пока не сможешь выжать больше ни одного раза. После этого напиши мне количество";
-    private static final String PUSH_UPS_PROMPT = "прямо сейчас прими упор лёжа и отжимайся, "
+    private static final String PUSH_UPS_PROMPT = "💪 Максимум отжиманий\n\nПрямо сейчас прими упор лёжа и отжимайся, "
             + "пока не сможешь выжать больше ни одного раза. После этого напиши мне количество";
 
     @TempDir
@@ -91,21 +91,21 @@ class CatalogTelegramFlowTest {
         when(sender.sendTextWithResult(eq(42L), anyString(), any(ForceReply.class))).thenReturn(new SentMessageInfo(PROMPT_MESSAGE_ID, null));
 
         start(41);
-        click(41, button("Каталог упражнений"));
+        click(41, button("📚 Каталог упражнений"));
         String oldCard = button("Тестовое движение");
         click(41, oldCard);
-        assertThat(buttonLabels()).doesNotContain("Изменить", "Удалить");
+        assertThat(buttonLabels()).doesNotContain("✏️ Изменить", "🗑️ Удалить");
 
         start(42);
-        click(42, button("Каталог упражнений"));
+        click(42, button("📚 Каталог упражнений"));
         click(42, button("Тестовое движение"));
-        String editCard = button("Изменить");
+        String editCard = button("✏️ Изменить");
         // Кнопка открытия принадлежит карточке. Действия редактора принимаются только из редактора.
         click(42, editCard, EDITOR_MESSAGE_ID, 42, "private");
         verify(sender, never()).sendTextWithResult(eq(42L), anyString(), any(InlineKeyboardMarkup.class));
         click(42, editCard);
-        assertThat(buttonLabels()).doesNotContain("Удалить");
-        String editComment = button("Описание");
+        assertThat(buttonLabels()).doesNotContain("🗑️ Удалить");
+        String editComment = button("📝 Описание");
         click(42, editComment, CATALOG_MESSAGE_ID, 42, "private");
         verify(sender, never()).sendTextWithResult(eq(42L), anyString(), any(ForceReply.class));
         click(42, editComment);
@@ -120,15 +120,15 @@ class CatalogTelegramFlowTest {
         verify(sender).sendVideo(eq(42L), any(), anyString(), anyString());
         assertThat(keyboardMessageId).isEqualTo(CATALOG_MESSAGE_ID);
 
-        click(42, button("Изменить"));
+        click(42, button("✏️ Изменить"));
         click(42, callbackEnding(":enabled"));
         click(42, callbackEnding(":false"));
         assertThat(jdbc.queryForObject("SELECT enabled FROM exercise WHERE id = 71", Boolean.class)).isFalse();
         verify(sender, times(2)).sendTextWithResult(eq(42L), anyString(), any(InlineKeyboardMarkup.class));
         verify(sender).sendVideo(eq(42L), any(), anyString(), anyString());
         click(41, oldCard);
-        assertThat(buttonLabels()).containsExactly("К списку");
-        click(41, button("К списку"));
+        assertThat(buttonLabels()).containsExactly("← К списку");
+        click(41, button("← К списку"));
         assertThat(buttonLabels()).doesNotContain("Тестовое движение");
     }
 
@@ -143,13 +143,13 @@ class CatalogTelegramFlowTest {
         message(43, "2147483648");
         assertThat(users.getRequiredByTgId(43L).getMaxPushUps()).isNull();
         message(43, "0");
-        assertThat(buttonLabels()).contains("Макс. подтягивания", "Макс. отжимания");
+        assertThat(buttonLabels()).contains("⬆️ Макс. подтягивания", "💪 Макс. отжимания");
         assertMaxima(43L, 6, 0);
 
-        click(43, button("Макс. отжимания"));
+        click(43, button("💪 Макс. отжимания"));
         message(43, "18");
         assertMaxima(43L, 6, 18);
-        click(43, button("Макс. подтягивания"));
+        click(43, button("⬆️ Макс. подтягивания"));
         message(43, "8");
         assertMaxima(43L, 8, 18);
     }
@@ -300,35 +300,39 @@ class CatalogTelegramFlowTest {
         jdbc.update("INSERT INTO exercise(id, name, base_reps, selection_group) VALUES (12573, 'Движение с группой', 8, '2')");
         captureExerciseEditor(12597L);
         start(12597);
-        click(12597, button("Каталог упражнений"));
+        click(12597, button("📚 Каталог упражнений"));
         click(12597, button("Движение с группой"));
-        click(12597, button("Изменить"));
-        click(12597, button("Группа основного упражнения"));
+        click(12597, button("✏️ Изменить"));
+        click(12597, button("🗂️ Группа основного упражнения"));
         assertThat(buttonLabels()).containsExactly(
-                "1 · Основные подтягивания", "2 · Основные отжимания", "Без группы · Дополнительное упражнение",
-                "Облегчённая замена подтягиваний", "Облегчённая замена отжиманий", "Отмена"
+                "⬆️ 1 · Основные подтягивания",
+                "💪 2 · Основные отжимания",
+                "🧩 Без группы · Дополнительное упражнение",
+                "🔁 Облегчённая замена подтягиваний",
+                "🔁 Облегчённая замена отжиманий",
+                "Отмена"
         );
         assertThat(buttons()).allMatch(button -> button.callbackData().length() <= 64);
-        click(12597, button("Облегчённая замена подтягиваний"));
+        click(12597, button("🔁 Облегчённая замена подтягиваний"));
         verify(sender).editText(eq(12597L), eq(EDITOR_MESSAGE_ID), contains("feedback_pull_up"), any(InlineKeyboardMarkup.class));
         assertThat(buttonLabels()).containsExactly("← К вариантам группы");
         String back = button("← К вариантам группы");
         click(12597, back.replace(":group-back", ":set-feedback_pull_up"));
         assertThat(jdbc.queryForObject("SELECT selection_group FROM exercise WHERE id = 12573", String.class)).isEqualTo("2");
         click(12597, back);
-        click(12597, button("Облегчённая замена отжиманий"));
+        click(12597, button("🔁 Облегчённая замена отжиманий"));
         verify(sender).editText(eq(12597L), eq(EDITOR_MESSAGE_ID), contains("feedback_push_up"), any(InlineKeyboardMarkup.class));
         assertThat(buttonLabels()).containsExactly("← К вариантам группы");
         click(12597, button("← К вариантам группы"));
-        click(12597, button("1 · Основные подтягивания"));
+        click(12597, button("⬆️ 1 · Основные подтягивания"));
         verify(sender).editText(eq(12597L), eq(EDITOR_MESSAGE_ID), contains("для первого места"), any(InlineKeyboardMarkup.class));
         assertThat(jdbc.queryForObject("SELECT selection_group FROM exercise WHERE id = 12573", String.class)).isEqualTo("2");
         click(12597, button("Выбрать"));
         assertThat(jdbc.queryForObject("SELECT selection_group FROM exercise WHERE id = 12573", String.class)).isEqualTo("1");
 
-        click(12597, button("Изменить"));
-        click(12597, button("Группа основного упражнения"));
-        click(12597, button("Без группы · Дополнительное упражнение"));
+        click(12597, button("✏️ Изменить"));
+        click(12597, button("🗂️ Группа основного упражнения"));
+        click(12597, button("🧩 Без группы · Дополнительное упражнение"));
         click(12597, button("Выбрать"));
         assertThat(jdbc.queryForObject("SELECT selection_group FROM exercise WHERE id = 12573", String.class)).isNull();
         verify(sender, never()).sendTextWithResult(eq(12597L), anyString(), any(ForceReply.class));
@@ -344,10 +348,10 @@ class CatalogTelegramFlowTest {
         captureExerciseEditor(admin);
         when(sender.sendVideo(eq((long) admin), any(), anyString(), anyString())).thenReturn(new SentMessageInfo(VIDEO_MESSAGE_ID, "delete-video"));
         start(admin);
-        click(admin, button("Каталог упражнений"));
+        click(admin, button("📚 Каталог упражнений"));
         click(admin, button("0 Движение для удаления"));
-        assertThat(keyboard.inlineKeyboard()[0]).extracting(InlineKeyboardButton::text).containsExactly("Изменить", "Удалить");
-        String deleteFromCard = button("Удалить");
+        assertThat(keyboard.inlineKeyboard()[0]).extracting(InlineKeyboardButton::text).containsExactly("✏️ Изменить", "🗑️ Удалить");
+        String deleteFromCard = button("🗑️ Удалить");
         click(admin, deleteFromCard);
         String oldConfirm = button("Подтвердить удаление");
         click(admin, button("Отмена"));
@@ -361,7 +365,7 @@ class CatalogTelegramFlowTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM exercise_type_link WHERE exercise_id = 12601", Integer.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM exercise_type WHERE name = 'спина'", Integer.class)).isEqualTo(1);
         assertThat(keyboardMessageId).isEqualTo(CATALOG_MESSAGE_ID);
-        assertThat(buttonLabels()).doesNotContain("0 Движение для удаления", "Изменить");
+        assertThat(buttonLabels()).doesNotContain("0 Движение для удаления", "✏️ Изменить");
         verify(sender, times(2)).deleteMessage(admin, EDITOR_MESSAGE_ID);
         verify(sender).deleteMessage(admin, VIDEO_MESSAGE_ID);
     }
@@ -382,13 +386,13 @@ class CatalogTelegramFlowTest {
         jdbc.update("INSERT INTO day_exercise(program_day_id, exercise_id, reps) VALUES (12602, 12602, 8)");
         captureExerciseEditor(admin);
         start(admin);
-        click(admin, button("Каталог упражнений"));
+        click(admin, button("📚 Каталог упражнений"));
         click(admin, button("0 Назначенное движение"));
-        click(admin, button("Удалить"));
+        click(admin, button("🗑️ Удалить"));
         click(admin, button("Подтвердить удаление"));
 
         verify(sender).editText(eq((long) admin), eq(EDITOR_MESSAGE_ID), contains("Упражнение связано с заданиями"), any(InlineKeyboardMarkup.class));
-        assertThat(buttonLabels()).contains("Участие в подборе");
+        assertThat(buttonLabels()).contains("🔘 Участие в подборе");
         assertThat(jdbc.queryForObject("SELECT enabled FROM exercise WHERE id = 12602", Boolean.class)).isTrue();
         assertThat(jdbc.queryForObject("SELECT type_name FROM exercise_type_link WHERE exercise_id = 12602", String.class)).isEqualTo("спина");
         assertThat(jdbc.queryForObject("SELECT reps FROM day_exercise WHERE exercise_id = 12602", Integer.class)).isEqualTo(8);
@@ -412,32 +416,32 @@ class CatalogTelegramFlowTest {
                 """);
         captureInlineKeyboard();
         start(user);
-        click(user, button("Каталог упражнений"));
-        click(user, button("По названию"));
+        click(user, button("📚 Каталог упражнений"));
+        click(user, button("🔎 По названию"));
         message(user, 31, "  ТЯГ  ", null);
         assertThat(buttonLabels()).contains("Ярус — тяга А", "Ярус — тяга Б").noneMatch(label -> label.contains("скрытая тяга"));
         assertThat(buttonLabels()).doesNotContain("Ярус — жим");
         verify(sender).deleteMessage(user, 31);
 
-        click(user, button("По мышечной группе"));
+        click(user, button("🏷️ По мышечной группе"));
         click(user, button("0 Учебная группа А"));
         assertThat(buttonLabels()).contains("Ярус — тяга А").doesNotContain("Ярус — тяга Б", "Ярус — жим");
         click(user, button("Ярус — тяга А"));
-        click(user, button("К списку"));
-        assertThat(buttonLabels()).contains("Ярус — тяга А", "Сбросить поиск").doesNotContain("Ярус — тяга Б", "Ярус — жим");
+        click(user, button("← К списку"));
+        assertThat(buttonLabels()).contains("Ярус — тяга А", "✕ Сбросить поиск").doesNotContain("Ярус — тяга Б", "Ярус — жим");
 
-        click(user, button("По названию"));
+        click(user, button("🔎 По названию"));
         message(user, "тяга Б");
         verify(sender).editText(eq((long) user), eq(CATALOG_MESSAGE_ID), contains("по запросу не найдены"), any(InlineKeyboardMarkup.class));
-        click(user, button("Сбросить поиск"));
-        assertThat(buttonLabels()).contains("Ярус — тяга А", "Ярус — жим").doesNotContain("Ярус — тяга Б", "Сбросить поиск");
+        click(user, button("✕ Сбросить поиск"));
+        assertThat(buttonLabels()).contains("Ярус — тяга А", "Ярус — жим").doesNotContain("Ярус — тяга Б", "✕ Сбросить поиск");
 
-        String mainMenu = button("Главное меню");
-        click(user, button("По названию"));
+        String mainMenu = button("🏠 Главное меню");
+        click(user, button("🔎 По названию"));
         // Ранее показанная кнопка меню может прийти, когда каталог уже ожидает текст поиска.
         click(user, mainMenu);
         message(user, "тяга");
-        assertThat(buttonLabels()).contains("Каталог упражнений").doesNotContain("Сбросить поиск");
+        assertThat(buttonLabels()).contains("📚 Каталог упражнений").doesNotContain("✕ Сбросить поиск");
     }
 
     private void assertMaxima(long tgId, Integer pullUps, Integer pushUps) {

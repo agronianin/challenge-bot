@@ -96,29 +96,29 @@ class ExerciseCatalogBrowserTest {
         InOrder sent = inOrder(sender);
 
         InlineKeyboardMarkup mainMenu = new UserKeyboardFactory(messages).mainMenu(user.getLocale(), user.isAdmin(), false);
-        handler.handle(CHAT_ID, user, callback(mainMenu, "Exercise catalog"));
-        InlineKeyboardMarkup all = nextKeyboard(sent, "All exercises · page 1 of 2");
-        handler.handle(CHAT_ID, user, callback(all, "By muscle group"));
-        InlineKeyboardMarkup types = nextKeyboard(sent, "Choose a muscle group or exercise type · page 1 of 1");
+        handler.handle(CHAT_ID, user, callback(mainMenu, "📚 Exercise catalog"));
+        InlineKeyboardMarkup all = nextKeyboard(sent, "📚 All exercises · page 1 of 2");
+        handler.handle(CHAT_ID, user, callback(all, "🏷️ By muscle group"));
+        InlineKeyboardMarkup types = nextKeyboard(sent, "🏷️ By muscle group · page 1 of 1\nChoose a muscle group or exercise type.");
         handler.handle(CHAT_ID, user, callback(types, TYPE));
 
-        String title = TYPE.replace("&", "&amp;");
+        String title = "📚 " + TYPE.replace("&", "&amp;");
         InlineKeyboardMarkup first = nextKeyboard(sent, title + " · page 1 of 2");
         handler.handle(CHAT_ID, user, callback(first, "Next ›"));
         InlineKeyboardMarkup second = nextKeyboard(sent, title + " · page 2 of 2");
         assertThat(buttonLabels(second)).contains("Balance 09").doesNotContain("Disabled", "Other type");
         handler.handle(CHAT_ID, user, callback(second, "Balance 09"));
         InlineKeyboardMarkup card = nextKeyboard(sent, null);
-        editor.handle(CHAT_ID, user, callback(card, "Edit"));
+        editor.handle(CHAT_ID, user, callback(card, "✏️ Edit"));
         InlineKeyboardMarkup edit = openedEditor(sent);
-        editor.handle(CHAT_ID, user, callback(edit, "Calculation mode"));
-        InlineKeyboardMarkup mode = editedKeyboard(sent, EDITOR_ID, "Calculation mode\nCurrent value: Dynamic");
+        editor.handle(CHAT_ID, user, callback(edit, "⚙️ Calculation mode"));
+        InlineKeyboardMarkup mode = editedKeyboard(sent, EDITOR_ID, "⚙️ Calculation mode\nCurrent value: Dynamic");
         editor.handle(CHAT_ID, user, callback(mode, "Cancel"));
         InlineKeyboardMarkup returned = editedKeyboard(sent, EDITOR_ID, null);
         editor.handle(CHAT_ID, user, callback(returned, "← Back to exercise"));
         verify(sender).deleteMessage(CHAT_ID, EDITOR_ID);
         verify(sender, never()).deleteMessage(CHAT_ID, 25);
-        handler.handle(CHAT_ID, user, callback(card, "Back to list"));
+        handler.handle(CHAT_ID, user, callback(card, "← Back to list"));
         assertThat(buttonLabels(nextKeyboard(sent, title + " · page 2 of 2"))).isEqualTo(buttonLabels(second));
         verify(sender).sendVideo(CHAT_ID, last, "", "Video is unavailable.");
         verify(sender).deleteMessage(CHAT_ID, 25);
@@ -135,9 +135,9 @@ class ExerciseCatalogBrowserTest {
         TgUser user = user(UserRole.USER);
 
         handler.handle(CHAT_ID, user, "xca:types:0");
-        InlineKeyboardMarkup original = nextKeyboard(sent, "Choose a muscle group or exercise type · page 1 of 1");
+        InlineKeyboardMarkup original = nextKeyboard(sent, "🏷️ By muscle group · page 1 of 1\nChoose a muscle group or exercise type.");
         handler.handle(CHAT_ID, user, callback(original, TYPE));
-        InlineKeyboardMarkup current = nextKeyboard(sent, "Choose a muscle group or exercise type · page 1 of 1");
+        InlineKeyboardMarkup current = nextKeyboard(sent, "🏷️ By muscle group · page 1 of 1\nChoose a muscle group or exercise type.");
         assertThat(buttonLabels(current)).contains("All groups", "Mobility").doesNotContain(TYPE);
     }
 
@@ -165,15 +165,23 @@ class ExerciseCatalogBrowserTest {
         ArgumentCaptor<String> text = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<InlineKeyboardMarkup> keys = ArgumentCaptor.forClass(InlineKeyboardMarkup.class);
         sent.verify(sender).editText(eq(CHAT_ID), eq(MENU_ID), text.capture(), keys.capture());
-        assertThat(text.getValue()).contains(
-                "One &lt; two", "Types: Mobility", "Calculation mode: Fixed", "Fixed standard load: 15", "Load unit: Seconds",
-                "Enabled: Yes", "Main exercise group: 2", "Difficulty: 4/5", "Keep your hands &amp; feet steady."
-        ).doesNotContain("Base load:", "./videos/example.mp4", "fixture-file-id", "Configured alternative ID:");
-        assertThat(buttonLabels(keys.getValue())).containsExactly("Back to list");
+        assertThat(text.getValue()).startsWith("📄 One &lt; two")
+                .contains(
+                        "Types: Mobility",
+                        "Calculation mode: Fixed",
+                        "Fixed standard load: 15",
+                        "Load unit: Seconds",
+                        "Enabled: Yes",
+                        "Main exercise group: 2",
+                        "Difficulty: 4/5",
+                        "Keep your hands &amp; feet steady."
+                )
+                .doesNotContain("Base load:", "./videos/example.mp4", "fixture-file-id", "Configured alternative ID:");
+        assertThat(buttonLabels(keys.getValue())).containsExactly("← Back to list");
 
         TgUser admin = user(UserRole.ADMIN);
         editor.handle(CHAT_ID, admin, "xed:open:13");
-        assertThat(buttonLabels(openedEditor(sent))).contains("Fixed standard load").doesNotContain("Base amount");
+        assertThat(buttonLabels(openedEditor(sent))).contains("📌 Fixed standard load").doesNotContain("🏋️ Base amount");
         editor.close(CHAT_ID);
 
         // Старая динамическая запись хранит базу 10 и добавку 15, которые должны отображаться одним числом.
@@ -188,14 +196,15 @@ class ExerciseCatalogBrowserTest {
                 "Telegram file_id: fixture-file-id",
                 "Configured alternative ID: 8"
         ).doesNotContain("Constant amount", "Fixed standard load:");
-        assertThat(callback(keys.getValue(), "Edit")).isEqualTo("xed:open:13");
+        assertThat(callback(keys.getValue(), "✏️ Edit")).isEqualTo("xed:open:13");
 
-        editor.handle(CHAT_ID, admin, callback(keys.getValue(), "Edit"));
+        editor.handle(CHAT_ID, admin, callback(keys.getValue(), "✏️ Edit"));
         InlineKeyboardMarkup edit = openedEditor(sent);
-        assertThat(buttonLabels(edit)).contains("Base amount").doesNotContain("Constant amount added to base load", "Fixed standard load");
+        assertThat(buttonLabels(edit)).contains("🏋️ Base amount")
+                .doesNotContain("Constant amount added to base load", "📌 Fixed standard load");
         when(sender.sendTextWithResult(eq(CHAT_ID), anyString(), any(ForceReply.class))).thenReturn(new SentMessageInfo(26, null));
-        editor.handle(CHAT_ID, admin, callback(edit, "Base amount"));
-        editedKeyboard(sent, EDITOR_ID, "Base amount\nCurrent value: 25");
+        editor.handle(CHAT_ID, admin, callback(edit, "🏋️ Base amount"));
+        editedKeyboard(sent, EDITOR_ID, "🏋️ Base amount\nCurrent value: 25");
     }
 
     // Выключенное упражнение скрыто даже по прямой кнопке, а у администратора отмечено в списке.
@@ -207,16 +216,16 @@ class ExerciseCatalogBrowserTest {
         InOrder sent = inOrder(sender);
 
         browser.showCard(CHAT_ID, user(UserRole.USER), 7);
-        InlineKeyboardMarkup unavailable = nextKeyboard(sent, "This exercise is unavailable.");
-        assertThat(buttonLabels(unavailable)).containsExactly("Back to list");
+        InlineKeyboardMarkup unavailable = nextKeyboard(sent, "📄 This exercise is unavailable.");
+        assertThat(buttonLabels(unavailable)).containsExactly("← Back to list");
 
         conversations.start(CHAT_ID, ConversationStep.EXERCISE_EDIT);
         handler.handle(CHAT_ID, user(UserRole.ADMIN), ExerciseCatalogKeyboardFactory.OPEN);
         assertThat(conversations.find(CHAT_ID)).isEmpty();
-        InlineKeyboardMarkup list = nextKeyboard(sent, "All exercises · page 1 of 1");
+        InlineKeyboardMarkup list = nextKeyboard(sent, "📚 All exercises · page 1 of 1");
         assertThat(buttonLabels(list)).contains("Low squat (disabled)");
         handler.handle(CHAT_ID, user(UserRole.ADMIN), callback(list, "Low squat (disabled)"));
-        assertThat(callback(nextKeyboard(sent, null), "Edit")).isEqualTo("xed:open:7");
+        assertThat(callback(nextKeyboard(sent, null), "✏️ Edit")).isEqualTo("xed:open:7");
     }
 
     // Если Telegram отклоняет правку, каталог заменяет экран и снимает кнопки с недоступного для удаления сообщения.
@@ -237,7 +246,7 @@ class ExerciseCatalogBrowserTest {
         verify(sender).editText(
                 eq(CHAT_ID),
                 eq(replacementId),
-                eq("Choose a muscle group or exercise type · page 1 of 1"),
+                eq("🏷️ By muscle group · page 1 of 1\nChoose a muscle group or exercise type."),
                 any(InlineKeyboardMarkup.class)
         );
     }

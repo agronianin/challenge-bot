@@ -1,6 +1,8 @@
 package su.msk.nlx2.challengebot.service.bot.update;
 
+import com.pengrad.telegrambot.model.request.InlineKeyboardButton;
 import com.pengrad.telegrambot.model.request.InlineKeyboardMarkup;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
 import org.junit.jupiter.api.Test;
@@ -10,7 +12,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.context.support.StaticMessageSource;
+import org.springframework.context.support.ResourceBundleMessageSource;
 import su.msk.nlx2.challengebot.model.bot.SentMessageInfo;
 import su.msk.nlx2.challengebot.service.BotMessages;
 import su.msk.nlx2.challengebot.service.ChallengeAdminService;
@@ -31,47 +33,53 @@ class AdminMenuNavigationTest {
     @Mock
     private MessageSender sender;
     @Mock
-    private BotMessages messages;
-    @Mock
     private ChallengeAdminService challenges;
     @Spy
-    private AdminKeyboardFactory keyboards = new AdminKeyboardFactory(new BotMessages(testMessageSource(), null));
+    private BotMessages messages = new BotMessages(testMessageSource(), null);
+    @Spy
+    private AdminKeyboardFactory keyboards = new AdminKeyboardFactory(messages);
     @InjectMocks
     private PrivateChatUpdateHandler privateChat;
 
-    // Пустой список заменяет открытое меню и сохраняет кнопку возврата в раздел администратора.
+    // Пустой список заменяет открытое меню. Подпись и действие кнопки возврата указывают на раздел администратора.
     @Test
     void updatesExistingMenuWithBackButtonWhenNoChallenges() {
         when(challenges.findManageablePrograms()).thenReturn(List.of());
-        when(messages.text(Locale.ROOT, "admin.challenge.list.empty")).thenReturn("Список пуст");
-        when(sender.editText(eq(12L), eq(34), eq("Список пуст"), any())).thenReturn(true);
+        String text = "📋 Список челленджей\n\nПока нет челленджей для управления.";
+        when(sender.editText(eq(12L), eq(34), eq(text), any())).thenReturn(true);
 
-        privateChat.showManageChallenges(12L, 34, Locale.ROOT);
+        privateChat.showManageChallenges(12L, 34, Locale.forLanguageTag("ru"));
 
         ArgumentCaptor<InlineKeyboardMarkup> keyboard = ArgumentCaptor.forClass(InlineKeyboardMarkup.class);
-        verify(sender).editText(eq(12L), eq(34), eq("Список пуст"), keyboard.capture());
-        assertEquals(UserKeyboardFactory.USER_MENU_OPEN_ADMIN_SECTION_CALLBACK, keyboard.getValue().inlineKeyboard()[0][0].callbackData());
+        verify(sender).editText(eq(12L), eq(34), eq(text), keyboard.capture());
+        InlineKeyboardButton back = keyboard.getValue().inlineKeyboard()[0][0];
+        assertEquals("⚙️ Администрирование", back.text());
+        assertEquals(UserKeyboardFactory.USER_MENU_OPEN_ADMIN_SECTION_CALLBACK, back.callbackData());
         verifyNoMoreInteractions(sender);
     }
 
     // Если исходное сообщение нельзя изменить, подтверждение приходит один раз отдельным сообщением.
     @Test
     void sendsOneConfirmationWhenMessageCannotBeEdited() {
-        when(messages.text(Locale.ROOT, "admin.challenge.delete.confirm", 5)).thenReturn("Удалить челлендж?");
-        when(sender.sendTextWithResult(eq(12L), eq("Удалить челлендж?"), any())).thenReturn(new SentMessageInfo(35, null));
+        String text = "🗑️ Delete challenge #5?";
+        when(sender.sendTextWithResult(eq(12L), eq(text), any())).thenReturn(new SentMessageInfo(35, null));
         when(sender.deleteMessage(12L, 34)).thenReturn(true);
 
-        privateChat.showDeleteChallengeConfirmation(12L, 34, Locale.ROOT, 5);
+        privateChat.showDeleteChallengeConfirmation(12L, 34, Locale.ENGLISH, 5);
 
-        verify(sender).editText(eq(12L), eq(34), eq("Удалить челлендж?"), any());
-        verify(sender).sendTextWithResult(eq(12L), eq("Удалить челлендж?"), any());
+        verify(sender).editText(eq(12L), eq(34), eq(text), any());
+        ArgumentCaptor<InlineKeyboardMarkup> keyboard = ArgumentCaptor.forClass(InlineKeyboardMarkup.class);
+        verify(sender).sendTextWithResult(eq(12L), eq(text), keyboard.capture());
+        assertEquals("🗑️ Delete", keyboard.getValue().inlineKeyboard()[0][0].text());
+        assertEquals("Cancel", keyboard.getValue().inlineKeyboard()[0][1].text());
         verify(sender).deleteMessage(12L, 34);
         verifyNoMoreInteractions(sender);
     }
 
-    private static StaticMessageSource testMessageSource() {
-        StaticMessageSource source = new StaticMessageSource();
-        source.setUseCodeAsDefaultMessage(true);
+    private static ResourceBundleMessageSource testMessageSource() {
+        ResourceBundleMessageSource source = new ResourceBundleMessageSource();
+        source.setBasename("messages/messages");
+        source.setDefaultEncoding(StandardCharsets.UTF_8.name());
         return source;
     }
 }

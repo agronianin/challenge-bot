@@ -100,7 +100,7 @@ public class AdminKeyboardFactory {
                                 .callbackData(ADMIN_MENU_IMPORT_EXERCISES_CSV_CALLBACK)
                 )
                 .addRow(
-                        new InlineKeyboardButton(botMessages.text(locale, "menu.admin.back_to_main"))
+                        new InlineKeyboardButton(botMessages.text(locale, "menu.main"))
                                 .callbackData(ADMIN_MENU_BACK_TO_MAIN_CALLBACK)
                 );
     }
@@ -130,16 +130,16 @@ public class AdminKeyboardFactory {
                             .callbackData(CHALLENGE_REPUBLISH_LAST_DAY_CALLBACK_PREFIX + challenge.id())
             );
         }
-        return markup.addRow(new InlineKeyboardButton(botMessages.text(locale, "menu.admin.back_to_main"))
+        return markup.addRow(new InlineKeyboardButton(botMessages.text(locale, "menu.admin.section"))
                 .callbackData(UserKeyboardFactory.USER_MENU_OPEN_ADMIN_SECTION_CALLBACK));
     }
 
     public InlineKeyboardMarkup confirmDeleteChallengeKeyboard(Locale locale, int challengeId) {
         return new InlineKeyboardMarkup()
                 .addRow(
-                        new InlineKeyboardButton(botMessages.text(locale, "admin.challenge.delete_confirm_yes"))
+                        new InlineKeyboardButton(botMessages.text(locale, "admin.challenge.delete.confirm_yes"))
                                 .callbackData(CHALLENGE_DELETE_CONFIRM_CALLBACK_PREFIX + challengeId),
-                        new InlineKeyboardButton(botMessages.text(locale, "admin.challenge.delete_confirm_no"))
+                        new InlineKeyboardButton(botMessages.text(locale, "admin.challenge.delete.confirm_no"))
                                 .callbackData(CHALLENGE_DELETE_CANCEL_CALLBACK_PREFIX + challengeId)
                 );
     }

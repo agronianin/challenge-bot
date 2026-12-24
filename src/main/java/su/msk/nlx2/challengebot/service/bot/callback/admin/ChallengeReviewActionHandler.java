@@ -34,12 +34,30 @@ public class ChallengeReviewActionHandler {
             answer(callback, user, UNAVAILABLE);
             return;
         }
-        int assignmentId = parseNumber(parts[1]);
+        int targetId = parseNumber(parts[1]);
         int revision = parseNumber(parts[2]);
-        if (assignmentId <= 0 || revision < 0) {
+        if (targetId <= 0 || revision < 0) {
             answer(callback, user, UNAVAILABLE);
             return;
         }
+        if (parts.length == 4 && (parts[3].equals("saying_next") || parts[3].equals("saying_approve"))) {
+            boolean approve = parts[3].equals("saying_approve");
+            ProgramActionResult result = dailyRunner.reviewSaying(targetId, revision, approve, user);
+            String key = switch (result) {
+                case SUCCESS -> approve ? "challenge.saying.approved" : null;
+                case NO_CHANGES -> "challenge.saying.approved";
+                case NOT_FOUND -> "challenge.saying.stale";
+            };
+            answer(callback, user, key);
+            if (result == ProgramActionResult.SUCCESS) {
+                dailyRunner.refreshSayingPreviews(targetId);
+            }
+            return;
+        }
+        handleExercise(callback, user, parts, targetId, revision);
+    }
+
+    private void handleExercise(CallbackQuery callback, TgUser user, String[] parts, int assignmentId, int revision) {
         if (parts.length == 4 && parts[3].equals("approve")) {
             ProgramActionResult result = dailyRunner.approveReview(assignmentId, revision, user);
             String key = switch (result) {

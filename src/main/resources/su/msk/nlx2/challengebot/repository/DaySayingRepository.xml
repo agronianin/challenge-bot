@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="su.msk.nlx2.challengebot.repository.DaySayingRepository">
+    <select id="find" resultType="su.msk.nlx2.challengebot.model.DaySaying">
+        SELECT chosen.saying_id, chosen.revision, chosen.approved, saying.text_ru, saying.text_en
+        FROM program_day_saying chosen JOIN daily_saying saying ON saying.id = chosen.saying_id
+        WHERE chosen.program_day_id = #{dayId}
+    </select>
+
+    <!-- Чередуем случайные варианты, отдавая приоритет реже использованным в этой программе. -->
+    <sql id="randomSaying">
+        SELECT s.id FROM daily_saying s
+        LEFT JOIN (
+            SELECT chosen.saying_id, count(*) AS use_count, max(d.day_index) AS last_day
+            FROM program_day_saying chosen JOIN program_day d ON d.id = chosen.program_day_id
+            WHERE d.program_id = #{day.program.id}
+            GROUP BY chosen.saying_id
+        ) used ON used.saying_id = s.id
+        WHERE s.rest_day = #{day.restDay}
+          AND NOT EXISTS (
+              SELECT 1 FROM program_day_saying current
+              WHERE current.program_day_id = #{day.id} AND current.saying_id = s.id
+          )
+        ORDER BY coalesce(used.use_count, 0), used.last_day = #{day.dayIndex} - 1, random()
+        LIMIT 1
+    </sql>
+
+    <insert id="choose">
+        INSERT INTO program_day_saying (program_day_id, saying_id, approved)
+        VALUES (#{day.id}, (<include refid="randomSaying"/>), NOT #{day.reviewRequired})
+        ON CONFLICT (program_day_id) DO NOTHING
+    </insert>
+
+    <update id="replace">
+        UPDATE program_day_saying SET saying_id = (<include refid="randomSaying"/>), revision = revision + 1
+        WHERE program_day_id = #{day.id} AND revision = #{revision} AND approved = 0
+    </update>
+
+    <update id="approve">
+        UPDATE program_day_saying SET approved = 1
+        WHERE program_day_id = #{dayId} AND revision = #{revision} AND approved = 0
+    </update>
+
+    <select id="findPreview" resultType="su.msk.nlx2.challengebot.model.DaySayingPreview">
+        SELECT message_id, revision, approved FROM program_day_saying_preview
+        WHERE program_day_id = #{dayId} AND user_id = #{userId}
+    </select>
+
+    <insert id="recordPreview">
+        INSERT INTO program_day_saying_preview (program_day_id, user_id, message_id, revision, approved)
+        VALUES (#{dayId}, #{userId}, #{preview.messageId}, #{preview.revision}, #{preview.approved})
+        ON CONFLICT (program_day_id, user_id) DO UPDATE SET
+            message_id = excluded.message_id, revision = excluded.revision, approved = excluded.approved
+    </insert>
+</mapper>

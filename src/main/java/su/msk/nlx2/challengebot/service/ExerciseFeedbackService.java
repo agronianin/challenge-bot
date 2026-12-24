@@ -116,7 +116,7 @@ public class ExerciseFeedbackService {
 
     private PersonalExercise describe(DayExercise assignment, Exercise exercise, TgUser user, boolean replacement) {
         BigDecimal multiplier = preference(exercise, user).multiplier();
-        int reps = repsCalculator.calculatePersonalReps(exercise, assignment.getProgramDay(), user, multiplier);
+        int reps = repsCalculator.calculatePersonalReps(exercise, assignment.getProgramDay(), user, multiplier, assignment.isFirstOfDay());
         return new PersonalExercise(exercise, reps, replacement);
     }
 

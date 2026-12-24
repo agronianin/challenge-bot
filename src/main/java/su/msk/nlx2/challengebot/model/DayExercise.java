@@ -14,6 +14,8 @@ public class DayExercise {
 
     private Exercise exercise;
 
+    private boolean firstOfDay;
+
     private int reviewRevision;
 
     private boolean reviewApproved;

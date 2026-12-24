@@ -27,6 +27,10 @@ public class BotMessages {
         return text(resolveLocale(user, telegramLanguageCode), code, args);
     }
 
+    public static String escapeHtml(String text) {
+        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+    }
+
     public Locale resolveLocale(TgUser user, String telegramLanguageCode) {
         if (user != null && user.getLocale() != null) {
             return user.getLocale();

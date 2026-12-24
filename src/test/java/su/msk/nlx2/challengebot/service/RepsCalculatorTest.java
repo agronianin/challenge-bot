@@ -12,29 +12,40 @@ import static org.assertj.core.api.Assertions.assertThat;
 class RepsCalculatorTest {
     private final RepsCalculator calculator = new RepsCalculator();
 
-    // В первый день стандарт совпадает с базой из каталога или половиной соответствующего личного максимума.
+    // В первый день основные движения используют 150% своего максимума с округлением, даже если личный коэффициент меньше 1.
     @Test
-    void startsWithHalfOfTheMatchingMaximumOrCatalogLoad() {
+    void startsWithOneAndAHalfTimesTheMatchingMaximumOrCatalogLoad() {
         TgUser user = new TgUser();
         user.setMaxPullUps(0);
         user.setMaxPushUps(41);
         ProgramDay firstDay = new ProgramDay();
+        firstDay.setDayIndex(1);
         assertThat(reps(exercise(null, 50, 0), firstDay, user, "1")).isEqualTo(50);
-        assertThat(reps(exercise(" 2 ", 40, 0), firstDay, user, "1")).isEqualTo(20);
+        assertThat(reps(exercise(" 2 ", 40, 0), firstDay, user, "0.6")).isEqualTo(62);
         assertThat(reps(exercise("1", 20, 2), firstDay, user, "1")).isEqualTo(22);
-        user.setMaxPullUps(21);
-        assertThat(reps(exercise("1", 20, 0), firstDay, user, "1")).isEqualTo(10);
+        user.setMaxPullUps(25);
+        assertThat(reps(exercise("1", 20, 0), firstDay, user, "0.6")).isEqualTo(38);
     }
 
-    // Нагрузка с коэффициентом дня и личной оценкой округляется один раз после умножения.
+    // Календарная прибавка применяется только к динамическому основному движению на первом месте.
+    // Перестановка, замена на обычное движение и фиксированный режим сохраняют влияние личных оценок.
     @Test
-    void multipliesTheStoredDayCoefficientAndPersonalMultiplier() {
+    void growsOnlyFirstDynamicPullUpsOrPushUps() {
         ProgramDay day = new ProgramDay();
-        day.setLoadCoefficient(new BigDecimal("1.157625"));
-        TgUser user = new TgUser();
-        assertThat(reps(exercise(null, 98, 2), day, user, "0.8")).isEqualTo(93);
+        day.setDayIndex(2);
         day.setLoadCoefficient(new BigDecimal("1.05"));
+        TgUser user = new TgUser();
+        user.setMaxPullUps(25);
+        user.setMaxPushUps(40);
+        // Модератор может перенести основное движение с первого места на другое.
+        Exercise pullUps = exercise("1", 15, 0);
+        assertThat(reps(pullUps, day, user, "0.8")).isEqualTo(32);
+        assertThat(calculator.calculatePersonalReps(pullUps, day, user, new BigDecimal("0.8"), false)).isEqualTo(30);
+        assertThat(reps(exercise("2", 10, 0), day, user, "1")).isEqualTo(63);
+        assertThat(reps(exercise(null, 98, 2), day, user, "0.8")).isEqualTo(80);
         assertThat(reps(exercise(null, 10, 0), day, user, "1.25")).isEqualTo(13);
+        pullUps.setStaticReps(true);
+        assertThat(reps(pullUps, day, user, "0.8")).isEqualTo(30);
     }
 
     // Фиксированный стандарт использует личный коэффициент, а итоговая нагрузка соблюдает нижнюю и верхнюю границы.
@@ -53,7 +64,7 @@ class RepsCalculatorTest {
     }
 
     private int reps(Exercise exercise, ProgramDay day, TgUser user, String multiplier) {
-        return calculator.calculatePersonalReps(exercise, day, user, new BigDecimal(multiplier));
+        return calculator.calculatePersonalReps(exercise, day, user, new BigDecimal(multiplier), true);
     }
 
     private Exercise exercise(String group, int base, int staticReps) {

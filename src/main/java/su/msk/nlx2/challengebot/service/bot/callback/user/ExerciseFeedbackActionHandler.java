@@ -11,6 +11,7 @@ import org.springframework.stereotype.Component;
 import su.msk.nlx2.challengebot.model.Exercise;
 import su.msk.nlx2.challengebot.model.TgUser;
 import su.msk.nlx2.challengebot.model.bot.PersonalExercise;
+import su.msk.nlx2.challengebot.repository.ExerciseRepository;
 import su.msk.nlx2.challengebot.service.BotMessages;
 import su.msk.nlx2.challengebot.service.ExerciseFeedbackService;
 import su.msk.nlx2.challengebot.service.bot.MessageSender;
@@ -33,6 +34,7 @@ public class ExerciseFeedbackActionHandler {
     private final TelegramBot bot;
     private final BotMessages botMessages;
     private final ExerciseFeedbackService feedback;
+    private final ExerciseRepository exercises;
     private final ExerciseFeedbackKeyboard keyboard;
     private final MessageSender messageSender;
     private final PersonalExerciseSender personalExerciseSender;
@@ -59,6 +61,21 @@ public class ExerciseFeedbackActionHandler {
             return;
         }
         switch (action) {
+            case "rate" -> {
+                if (!feedback.isPending(assignmentId, exerciseId, user)) {
+                    answer(callbackId, locale, STALE);
+                    return;
+                }
+                Exercise exercise = exercises.findById(exerciseId).orElse(null);
+                if (exercise == null) {
+                    answer(callbackId, locale, STALE);
+                    return;
+                }
+                String name = BotMessages.escapeHtml(exercise.getName());
+                answer(callbackId, locale, null);
+                String prompt = botMessages.text(locale, "feedback.rate_prompt", name);
+                messageSender.sendText(user.getTgId(), prompt, keyboard.ratings(locale, assignmentId, exerciseId));
+            }
             case "very_hard" -> {
                 if (!feedback.isPending(assignmentId, exerciseId, user)) {
                     answer(callbackId, locale, STALE);

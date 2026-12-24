@@ -3,6 +3,7 @@
 <mapper namespace="su.msk.nlx2.challengebot.repository.DayExerciseRepository">
     <resultMap id="dayExercise" type="su.msk.nlx2.challengebot.model.DayExercise" autoMapping="false">
         <id property="id" column="id"/>
+        <result property="firstOfDay" column="first_of_day"/>
         <result property="reviewRevision" column="review_revision"/>
         <result property="reviewApproved" column="review_approved"/>
         <association property="programDay" column="program_day_id"
@@ -11,12 +12,21 @@
                      select="su.msk.nlx2.challengebot.repository.ExerciseRepository.findById" fetchType="eager"/>
     </resultMap>
 
+    <select id="firstAssignmentId" resultType="int">
+        SELECT min(id) FROM day_exercise WHERE program_day_id = #{programDayId}
+    </select>
+
+    <sql id="assignment">
+        SELECT d.*, d.id = (SELECT min(id) FROM day_exercise WHERE program_day_id = d.program_day_id) AS first_of_day
+        FROM day_exercise d
+    </sql>
+
     <select id="findById" resultMap="dayExercise">
-        SELECT * FROM day_exercise WHERE id = #{id}
+        <include refid="assignment"/> WHERE id = #{id}
     </select>
 
     <select id="findByProgramDay_IdOrderById" resultMap="dayExercise">
-        SELECT * FROM day_exercise
+        <include refid="assignment"/>
         WHERE program_day_id = #{programDayId}
         ORDER BY id
     </select>

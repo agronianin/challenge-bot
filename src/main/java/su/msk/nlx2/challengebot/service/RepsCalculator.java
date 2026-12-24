@@ -9,14 +9,23 @@ import su.msk.nlx2.challengebot.model.TgUser;
 
 @Service
 public class RepsCalculator {
-    public int calculatePersonalReps(Exercise exercise, ProgramDay day, TgUser user, BigDecimal multiplier) {
+    private static final BigDecimal STARTING_MAXIMUM_FACTOR = new BigDecimal("1.5");
+
+    public int calculatePersonalReps(Exercise exercise, ProgramDay day, TgUser user, BigDecimal multiplier, boolean firstOfDay) {
         Integer maximum = anchorMaximum(exercise, user);
-        int standard = maximum != null && maximum > 0 ? Math.max(1, maximum / 2) : catalogStandard(exercise);
-        if (standard == 0) {
+        boolean hasMeasuredMaximum = maximum != null && maximum > 0;
+        BigDecimal standard = hasMeasuredMaximum
+                ? BigDecimal.valueOf(maximum).multiply(STARTING_MAXIMUM_FACTOR)
+                : BigDecimal.valueOf(catalogStandard(exercise));
+        if (standard.signum() == 0) {
             return 0;
         }
-        BigDecimal dayCoefficient = Boolean.TRUE.equals(exercise.getStaticReps()) ? BigDecimal.ONE : day.getLoadCoefficient();
-        BigDecimal load = BigDecimal.valueOf(standard).multiply(dayCoefficient).multiply(multiplier);
+        String group = exercise.normalizedSelectionGroup();
+        boolean mainExercise = Exercise.PULL_UPS_GROUP.equals(group) || Exercise.PUSH_UPS_GROUP.equals(group);
+        boolean applyGrowth = firstOfDay && mainExercise && !Boolean.TRUE.equals(exercise.getStaticReps());
+        BigDecimal dayCoefficient = applyGrowth ? day.getLoadCoefficient() : BigDecimal.ONE;
+        boolean useStartingLoad = hasMeasuredMaximum && Integer.valueOf(1).equals(day.getDayIndex());
+        BigDecimal load = useStartingLoad ? standard : standard.multiply(dayCoefficient).multiply(multiplier);
         return load.setScale(0, RoundingMode.HALF_UP)
                 .max(BigDecimal.ONE).min(BigDecimal.valueOf(Integer.MAX_VALUE)).intValueExact();
     }

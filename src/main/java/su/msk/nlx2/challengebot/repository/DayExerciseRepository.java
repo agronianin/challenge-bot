@@ -14,6 +14,8 @@ public interface DayExerciseRepository {
 
     List<DayExercise> findByProgramDay_IdOrderById(Integer programDayId);
 
+    int firstAssignmentId(int programDayId);
+
     List<PastExercise> findPriorExercises(@Param("programId") Integer programId, @Param("dayIndex") int dayIndex);
 
     int replaceForReview(@Param("id") int id, @Param("revision") int revision, @Param("exerciseId") int exerciseId);
@@ -28,6 +30,7 @@ public interface DayExerciseRepository {
 
     default DayExercise save(DayExercise dayExercise) {
         insert(dayExercise);
+        dayExercise.setFirstOfDay(firstAssignmentId(dayExercise.getProgramDay().getId()) == dayExercise.getId());
         return dayExercise;
     }
 

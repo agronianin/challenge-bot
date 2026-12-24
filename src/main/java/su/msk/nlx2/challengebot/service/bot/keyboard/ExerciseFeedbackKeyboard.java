@@ -15,6 +15,11 @@ public class ExerciseFeedbackKeyboard {
 
     private final BotMessages botMessages;
 
+    public InlineKeyboardButton rateButton(Locale locale, int assignmentId, Exercise exercise) {
+        String label = botMessages.text(locale, "feedback.rate_button", exercise.getName());
+        return new InlineKeyboardButton(label).callbackData(PREFIX + assignmentId + ":" + exercise.getId() + ":rate");
+    }
+
     public InlineKeyboardMarkup ratings(Locale locale, int assignmentId, int exerciseId) {
         return new InlineKeyboardMarkup()
                 .addRow(button(locale, "very_easy", assignmentId, exerciseId), button(locale, "easy", assignmentId, exerciseId))

@@ -13,6 +13,8 @@ import su.msk.nlx2.challengebot.service.BotMessages;
 import su.msk.nlx2.challengebot.service.ExerciseFeedbackService;
 import su.msk.nlx2.challengebot.service.bot.keyboard.ExerciseFeedbackKeyboard;
 
+import static su.msk.nlx2.challengebot.service.BotMessages.escapeHtml;
+
 @Component
 @RequiredArgsConstructor
 @Slf4j
@@ -38,19 +40,16 @@ public class PersonalExerciseSender {
     }
 
     private SentMessageInfo sendExercise(PersonalExercise personalExercise, TgUser user, Locale locale, InlineKeyboardMarkup actions) {
-        Exercise exercise = personalExercise.exercise();
-        String caption = exerciseCaption(exercise, personalExercise.reps(), locale);
-        if (personalExercise.replacement()) {
-            caption = botMessages.text(locale, "feedback.replacement") + "\n" + caption;
-        }
-        return messageSender.sendVideo(user.getTgId(), exercise, caption, caption, actions);
+        String caption = caption(personalExercise, locale);
+        return messageSender.sendVideo(user.getTgId(), personalExercise.exercise(), caption, caption, actions);
     }
 
-    public void sendSkipped(Exercise exercise, TgUser user, Locale locale) {
-        messageSender.sendText(user.getTgId(), skippedText(exercise, locale));
+    String caption(PersonalExercise exercise, Locale locale) {
+        String caption = exerciseCaption(exercise.exercise(), exercise.reps(), locale);
+        return exercise.replacement() ? botMessages.text(locale, "feedback.replacement") + "\n" + caption : caption;
     }
 
-    private String skippedText(Exercise exercise, Locale locale) {
+    String skippedText(Exercise exercise, Locale locale) {
         return botMessages.text(locale, "feedback.exercise_skipped", escapeHtml(exercise.getName()));
     }
 
@@ -69,9 +68,5 @@ public class PersonalExerciseSender {
         }
         String unit = botMessages.text(locale, "challenge.daily.reps_unit." + exercise.getRepsUnit().name());
         return botMessages.text(locale, "challenge.daily.private.exercise_caption", name, amount, unit, escapeHtml(descriptionLine));
-    }
-
-    private String escapeHtml(String value) {
-        return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 }

@@ -17,6 +17,14 @@ public class ChallengeReviewKeyboard {
 
     private final BotMessages messages;
 
+    public InlineKeyboardMarkup sayingActions(Locale locale, int dayId, int revision) {
+        String scope = PREFIX + dayId + ":" + revision + ":";
+        return new InlineKeyboardMarkup(
+                new InlineKeyboardButton(messages.text(locale, "challenge.saying.next")).callbackData(scope + "saying_next"),
+                new InlineKeyboardButton(messages.text(locale, "challenge.review.approve_button")).callbackData(scope + "saying_approve")
+        );
+    }
+
     public InlineKeyboardMarkup actions(Locale locale, int assignmentId, int revision) {
         String scope = PREFIX + assignmentId + ":" + revision + ":";
         return new InlineKeyboardMarkup(

@@ -40,7 +40,6 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -211,6 +210,8 @@ class CatalogTelegramFlowTest {
         }).when(sender).sendVideo(eq(73L), any(), anyString(), anyString(), any(InlineKeyboardMarkup.class));
 
         assertThat(daily.sendCurrentPublishedDayToUser(75, participant, locale)).isTrue();
+        verify(sender).sendText(eq(73L), contains("<b>Подтягивания</b>\nКоличество: 9 раз"), any(InlineKeyboardMarkup.class));
+        click(73, button("Оценить · Подтягивания"));
         assertThat(buttonLabels()).containsExactly("Очень легко", "Легко", "В самый раз", "Тяжело", "Очень тяжело");
         String initialRating = button("Очень тяжело");
         // В группе те же данные кнопки не должны даже открыть личное уточнение.
@@ -227,20 +228,16 @@ class CatalogTelegramFlowTest {
         click(73, replacementRating);
         click(73, replacementRating);
         assertThat(daily.sendCurrentPublishedDayToUser(75, participant, locale)).isTrue();
-        verify(sender).sendVideo(eq(73L), any(), contains("Подтягивания с опорой ногами"), anyString(), isNull());
+        verify(sender).sendText(eq(73L), contains("Более лёгкий вариант\n<b>Подтягивания с опорой ногами"), any(InlineKeyboardMarkup.class));
+        assertThat(buttonLabels()).noneMatch(label -> label.startsWith("Оценить"));
 
         // Переносим первый опубликованный день в прошлое, сохраняя выданное упражнение и отзыв.
         jdbc.update("UPDATE program_day SET date = date(?, '-1 day') WHERE id = 76", today);
         jdbc.update("INSERT INTO program_day (id, program_id, day_index, date, status) VALUES (78, 75, 2, ?, 'published')", today);
         jdbc.update("INSERT INTO day_exercise (id, program_day_id, exercise_id, reps) VALUES (79, 78, 74, 10)");
         assertThat(daily.sendCurrentPublishedDayToUser(75, participant, locale)).isTrue();
-        verify(sender, times(2)).sendVideo(
-                eq(73L),
-                any(),
-                contains("<b>Подтягивания</b>\nКоличество: 5"),
-                anyString(),
-                any(InlineKeyboardMarkup.class)
-        );
+        verify(sender).sendText(eq(73L), contains("<b>Подтягивания</b>\nКоличество: 14 раз"), any(InlineKeyboardMarkup.class));
+        click(73, button("Оценить · Подтягивания"));
         assertThat(buttonLabels()).containsExactly("Очень легко", "Легко", "В самый раз", "Тяжело", "Очень тяжело");
         click(73, button("Очень тяжело"));
         click(73, button("Нет"));
@@ -257,10 +254,9 @@ class CatalogTelegramFlowTest {
                 """, String.class)).isEqualTo("1.25");
     }
 
-    // В личке описания исходного упражнения и замены подставляют рассчитанную нагрузку с учётом коэффициента дня до и после отдыха.
-    // Хештег сохраняется в описании вместе с рассчитанной нагрузкой.
+    // У обычного упражнения и его замены нет календарного прироста даже в первом слоте. Хештег остаётся частью текста.
     @Test
-    void publishesRestAdjustedLoadForTheOriginalAndItsReplacement() {
+    void keepsAdditionalExerciseAndAlternativeLoadIndependentOfTheTrainingDay() {
         String today = LocalDate.now(ZoneOffset.UTC).toString();
         jdbc.update("INSERT INTO tg_user (id, tg_id, max_pull_ups, max_push_ups) VALUES (84, 84, 6, 12)");
         jdbc.update("""
@@ -291,8 +287,8 @@ class CatalogTelegramFlowTest {
         }).when(sender).sendVideo(eq(84L), any(), anyString(), anyString(), any(InlineKeyboardMarkup.class));
 
         assertThat(daily.sendCurrentPublishedDayToUser(87, participant, locale)).isTrue();
-        String firstCaption = "<b>Основное движение</b>\nПо 116 секунд, затем ещё 232 секунд. Угол &lt; 90°. #техника";
-        verify(sender).sendVideo(eq(84L), any(), eq(firstCaption), eq(firstCaption), any(InlineKeyboardMarkup.class));
+        String caption = "<b>Основное движение</b>\nПо 100 секунд, затем ещё 200 секунд. Угол &lt; 90°. #техника";
+        verify(sender).sendText(eq(84L), contains(caption), any(InlineKeyboardMarkup.class));
 
         jdbc.update("UPDATE program_day SET date = date(?, '-2 day') WHERE id = 88", today);
         jdbc.update("""
@@ -301,12 +297,12 @@ class CatalogTelegramFlowTest {
                 """, today);
         jdbc.update("INSERT INTO day_exercise (id, program_day_id, exercise_id, reps) VALUES (91, 90, 86, 0)");
         assertThat(daily.sendCurrentPublishedDayToUser(87, participant, locale)).isTrue();
-        String afterRest = "<b>Основное движение</b>\nПо 106 секунд, затем ещё 212 секунд. Угол &lt; 90°. #техника";
-        verify(sender).sendVideo(eq(84L), any(), eq(afterRest), eq(afterRest), any(InlineKeyboardMarkup.class));
+        verify(sender, times(2)).sendText(eq(84L), contains(caption), any(InlineKeyboardMarkup.class));
+        click(84, button("Оценить · Основное движение"));
         click(84, button("Очень тяжело"));
         click(84, button("Нет"));
         click(84, button("Попробовать: Простое движение"));
-        verify(sender).sendVideo(eq(84L), any(), contains("85 повторений"), contains("85 повторений"), any(InlineKeyboardMarkup.class));
+        verify(sender).sendVideo(eq(84L), any(), contains("80 повторений"), contains("80 повторений"), any(InlineKeyboardMarkup.class));
     }
 
     // Администратор читает описания групп, подтверждает назначение и очистку, а служебные группы доступны только для просмотра.
@@ -554,6 +550,40 @@ class CatalogTelegramFlowTest {
         assertThat(jdbc.queryForObject("SELECT review_approved FROM day_exercise WHERE id = 12914", Boolean.class)).isFalse();
         click(colleague, "review:12914:1:approve");
         assertThat(jdbc.queryForObject("SELECT review_approved FROM day_exercise WHERE id = 12914", Boolean.class)).isTrue();
+    }
+
+    // В личном сообщении администратор может несколько раз сменить фразу и утвердить последний вариант.
+    // Проверяем реальные кнопки и то, что старое подтверждение не относится к новой версии.
+    @Test
+    void changesAndApprovesTheSayingFromThePrivatePreview() {
+        int owner = 13101;
+        jdbc.update("INSERT INTO tg_user (id, tg_id, max_pull_ups, max_push_ups, role) VALUES (13101, 13101, 5, 12, 'ADMIN')");
+        jdbc.update("INSERT INTO chat(tg_chat_id, title) VALUES (-13110, 'Фраза дня')");
+        jdbc.update("""
+                INSERT INTO program (id, chat_tg_id, days_total, start_date, post_time, timezone, status, rest_day_frequency)
+                VALUES (13110, -13110, 2, date('now','-1 day'), '00:00', 'UTC', 'ACTIVE', 1)
+                """);
+        jdbc.update("INSERT INTO program_admin (program_id, user_id, is_owner) VALUES (13110, 13101, 1)");
+        jdbc.update("""
+                INSERT INTO program_day (id, program_id, day_index, date, review_required) VALUES (13111, 13110, 2, date('now'), 1)
+                """);
+        doAnswer(call -> {
+            keyboard = call.getArgument(2);
+            return new SentMessageInfo(PROMPT_MESSAGE_ID, null);
+        }).when(sender).sendTextWithResult(eq((long) owner), anyString(), any(InlineKeyboardMarkup.class));
+        captureInlineKeyboard();
+        daily.runDaily(13110);
+        assertThat(buttonLabels()).containsExactly("🎲 Другая фраза", "Подтвердить");
+        String oldApproval = button("Подтвердить");
+        click(owner, oldApproval, -13110, "supergroup");
+        click(owner, button("🎲 Другая фраза"));
+        click(owner, button("🎲 Другая фраза"));
+        click(owner, oldApproval);
+        assertThat(jdbc.queryForObject("SELECT revision FROM program_day_saying WHERE program_day_id = 13111", Integer.class)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT approved FROM program_day_saying WHERE program_day_id = 13111", Boolean.class)).isFalse();
+        click(owner, button("Подтвердить"));
+        assertThat(jdbc.queryForObject("SELECT approved FROM program_day_saying WHERE program_day_id = 13111", Boolean.class)).isTrue();
+        assertThat(buttonLabels()).isEmpty();
     }
 
     // Нажатие «Начать челлендж» отправляет клавиатуру выбора группы, а ответ Telegram переводит мастер на ввод длительности.

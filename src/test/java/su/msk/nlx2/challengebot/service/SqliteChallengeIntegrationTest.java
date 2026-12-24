@@ -21,6 +21,7 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
@@ -56,6 +57,7 @@ import su.msk.nlx2.challengebot.config.LocalizationProperties;
 import su.msk.nlx2.challengebot.config.SqliteConfiguration;
 import su.msk.nlx2.challengebot.model.Chat;
 import su.msk.nlx2.challengebot.model.DayExercise;
+import su.msk.nlx2.challengebot.model.DaySaying;
 import su.msk.nlx2.challengebot.model.Exercise;
 import su.msk.nlx2.challengebot.model.ExerciseType;
 import su.msk.nlx2.challengebot.model.PastExercise;
@@ -64,6 +66,8 @@ import su.msk.nlx2.challengebot.model.ProgramDay;
 import su.msk.nlx2.challengebot.model.ProgramParticipant;
 import su.msk.nlx2.challengebot.model.TgUser;
 import su.msk.nlx2.challengebot.model.UserReminder;
+import su.msk.nlx2.challengebot.model.bot.AlbumVideo;
+import su.msk.nlx2.challengebot.model.bot.SentAlbumVideo;
 import su.msk.nlx2.challengebot.model.bot.SentMessageInfo;
 import su.msk.nlx2.challengebot.model.csv.ExerciseCsvImportResult;
 import su.msk.nlx2.challengebot.model.message.ConversationSession;
@@ -77,6 +81,7 @@ import su.msk.nlx2.challengebot.model.type.UserRole;
 import su.msk.nlx2.challengebot.repository.ChatRepository;
 import su.msk.nlx2.challengebot.repository.CompletionRepository;
 import su.msk.nlx2.challengebot.repository.DayExerciseRepository;
+import su.msk.nlx2.challengebot.repository.DaySayingRepository;
 import su.msk.nlx2.challengebot.repository.ExerciseRepository;
 import su.msk.nlx2.challengebot.repository.ExerciseTypeRepository;
 import su.msk.nlx2.challengebot.repository.ProgramAdminRepository;
@@ -85,6 +90,7 @@ import su.msk.nlx2.challengebot.repository.ProgramDayRepository;
 import su.msk.nlx2.challengebot.repository.ProgramParticipantRepository;
 import su.msk.nlx2.challengebot.repository.ProgramRepository;
 import su.msk.nlx2.challengebot.repository.UserRepository;
+import su.msk.nlx2.challengebot.service.bot.DailyAssignmentSender;
 import su.msk.nlx2.challengebot.service.bot.FirstAdminInvite;
 import su.msk.nlx2.challengebot.service.bot.MessageSender;
 import su.msk.nlx2.challengebot.service.bot.PersonalExerciseSender;
@@ -112,6 +118,9 @@ import su.msk.nlx2.challengebot.service.bot.message.admin.ChallengeSummaryBuilde
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -166,6 +175,8 @@ class SqliteChallengeIntegrationTest {
     private ExerciseTypeRepository exerciseTypes;
     @Autowired
     private DayExerciseRepository dayExercises;
+    @Autowired
+    private DaySayingRepository sayings;
     @Autowired
     private ProgramDayMessageRepository dayMessages;
     @Autowired
@@ -272,12 +283,12 @@ class SqliteChallengeIntegrationTest {
         CountDownLatch personalStarted = new CountDownLatch(1);
         CountDownLatch releasePersonal = new CountDownLatch(1);
         stubSuccessfulGroupMessages();
-        when(telegram.sendTextWithResult(eq(GROUP_CHAT), anyString())).thenAnswer(invocation -> {
+        when(telegram.sendTextWithResult(eq(GROUP_CHAT), anyString(), any(Keyboard.class))).thenAnswer(invocation -> {
             groupStarted.countDown();
             assertThat(releaseGroup.await(15, TimeUnit.SECONDS)).isTrue();
             return new SentMessageInfo(11, null);
         });
-        when(telegram.sendVideo(eq(FIRST_USER), any(), anyString(), anyString(), any())).thenAnswer(invocation -> {
+        when(telegram.sendAlbum(eq(FIRST_USER), anyList())).thenAnswer(invocation -> {
             personalStarted.countDown();
             assertThat(releasePersonal.await(15, TimeUnit.SECONDS)).isTrue();
             throw new IllegalStateException("Имитация ошибки Telegram при личной отправке");
@@ -306,33 +317,27 @@ class SqliteChallengeIntegrationTest {
                 releasePersonal.countDown();
             }
         }
-        assertPublished(day, 11, 12, 13);
+        assertPublished(day, 12, 11);
         assertThat(dayExercises.findByProgramDay_IdOrderById(day.getId())).singleElement().satisfies(link -> {
             assertThat(link.getProgramDay().getLoadCoefficient()).isEqualByComparingTo("1");
             assertThat(link.getExercise().getTypes()).extracting(ExerciseType::getName).containsExactly(TYPE_NAME);
             assertThat(link.getExercise().getFileId()).isEqualTo("telegram-file");
         });
-        verify(telegram, times(1)).sendTextWithResult(eq(GROUP_CHAT), anyString());
-        verify(telegram, times(1)).sendTextWithResult(eq(GROUP_CHAT), anyString(), any(Keyboard.class));
-        verify(telegram).sendVideo(eq(GROUP_CHAT), any(), eq("<b>" + EXERCISE_NAME + "</b>"));
-        verify(telegram, times(50)).sendVideo(anyLong(), any(), anyString(), anyString(), any());
+        DaySaying saying = sayings.find(day.getId()).orElseThrow();
+        verify(telegram).sendTextWithResult(eq(GROUP_CHAT), contains(saying.textRu()), any(Keyboard.class));
+        verify(telegram).sendAlbum(eq(GROUP_CHAT), argThat(videos -> videos.getFirst().caption().equals("<b>" + EXERCISE_NAME + "</b>")));
+        verify(telegram, times(51)).sendAlbum(anyLong(), anyList());
         for (long telegramId = FIRST_USER; telegramId < FIRST_USER + 50; telegramId++) {
+            String caption = "<b>" + EXERCISE_NAME + "</b>\nCount: 9 reps\n" + description;
             verify(telegram).sendText(
                     eq(telegramId),
-                    eq("Day 1. Your personal task:"),
+                    eq(saying.textEn() + "\n\nDay 1. Your personal task:\n\n" + caption),
                     argThat(markup -> markup instanceof InlineKeyboardMarkup inline
-                            && ("complete_day:" + day.getId()).equals(inline.inlineKeyboard()[0][0].callbackData()))
-            );
-            String caption = "<b>" + EXERCISE_NAME + "</b>\nCount: 3 reps\n" + description;
-            verify(telegram).sendVideo(
-                    eq(telegramId),
-                    any(),
-                    eq(caption),
-                    eq(caption),
-                    argThat(markup -> markup != null && markup.inlineKeyboard()[0][0].callbackData().endsWith(":very_easy"))
+                            && ("complete_day:" + day.getId()).equals(inline.inlineKeyboard()[0][0].callbackData())
+                            && inline.inlineKeyboard()[1][0].callbackData().endsWith(":rate"))
             );
         }
-        verify(telegram, never()).sendVideo(eq(INACTIVE_USER), any(), anyString(), anyString(), any());
+        verify(telegram, never()).sendAlbum(eq(INACTIVE_USER), anyList());
     }
 
     // Если Telegram отклонил сообщение группы, повтор очищает частичную публикацию и использует сохранённое задание.
@@ -341,18 +346,19 @@ class SqliteChallengeIntegrationTest {
         ProgramDay day = plannedDay();
         addParticipant(day, addUser(FIRST_USER), true);
         stubSuccessfulGroupMessages();
-        when(telegram.sendTextWithResult(eq(GROUP_CHAT), anyString())).thenReturn(new SentMessageInfo(10, null), new SentMessageInfo(11, null));
-        when(telegram.sendVideo(eq(GROUP_CHAT), any(), anyString()))
-                .thenReturn(new SentMessageInfo(null, null), new SentMessageInfo(12, "telegram-file"));
-        when(telegram.deleteMessage(GROUP_CHAT, 10)).thenReturn(true);
+        when(telegram.sendTextWithResult(eq(GROUP_CHAT), anyString(), any(Keyboard.class)))
+                .thenReturn(new SentMessageInfo(null, null), new SentMessageInfo(13, null));
+        when(telegram.deleteMessage(GROUP_CHAT, 12)).thenReturn(true);
         dailyRunner.publishDueDays();
         assertThat(days.findById(day.getId()).orElseThrow().getStatus()).isEqualTo("planned");
-        assertThat(dayMessages.findByProgramDay_IdOrderById(day.getId())).extracting(message -> message.getMessageId()).containsExactly(10);
+        assertThat(dayMessages.findByProgramDay_IdOrderById(day.getId())).extracting(message -> message.getMessageId()).containsExactly(12);
         Integer firstExerciseLink = dayExercises.findByProgramDay_IdOrderById(day.getId()).getFirst().getId();
-        verify(telegram, never()).sendVideo(eq(FIRST_USER), any(), anyString(), anyString(), any());
+        verify(telegram, never()).sendAlbum(eq(FIRST_USER), anyList());
+        DaySaying original = sayings.find(day.getId()).orElseThrow();
         dailyRunner.publishDueDays();
-        verify(telegram).deleteMessage(GROUP_CHAT, 10);
-        assertPublished(day, 11, 12, 13);
+        verify(telegram).deleteMessage(GROUP_CHAT, 12);
+        assertPublished(day, 12, 13);
+        assertThat(sayings.find(day.getId())).contains(original);
         assertThat(dayExercises.findByProgramDay_IdOrderById(day.getId())).extracting(link -> link.getId()).containsExactly(firstExerciseLink);
     }
 
@@ -389,12 +395,15 @@ class SqliteChallengeIntegrationTest {
         assertThat(challengeAdmin.pauseProgram(programId, outsider)).isEqualTo(ProgramActionResult.NOT_FOUND);
         assertThat(challengeAdmin.deleteProgram(programId, outsider)).isEqualTo(ProgramActionResult.NOT_FOUND);
         stubSuccessfulGroupMessages();
-        // Telegram присваивает каждому из двух видео группы свой идентификатор.
-        when(telegram.sendVideo(eq(GROUP_CHAT), any(), anyString())).thenReturn(new SentMessageInfo(12, null), new SentMessageInfo(14, null));
+        when(telegram.sendTextWithResult(eq(owner.getTgId()), anyString(), any(InlineKeyboardMarkup.class)))
+                .thenReturn(new SentMessageInfo(16, null));
+        when(telegram.sendTextWithResult(eq(second.getTgId()), anyString(), any(InlineKeyboardMarkup.class)))
+                .thenReturn(new SentMessageInfo(17, null));
+        when(telegram.editText(anyLong(), anyInt(), anyString(), any())).thenReturn(true);
         when(telegram.sendVideo(anyLong(), any(), anyString(), anyString(), any(InlineKeyboardMarkup.class)))
                 .thenReturn(new SentMessageInfo(25, null));
-        String ownerCaption = "<b>" + EXERCISE_NAME + "</b>\nCount: 3 reps";
-        String secondCaption = "<b>" + EXERCISE_NAME + "</b>\nCount: 9 reps";
+        String ownerCaption = "<b>" + EXERCISE_NAME + "</b>\nCount: 9 reps";
+        String secondCaption = "<b>" + EXERCISE_NAME + "</b>\nCount: 27 reps";
         when(telegram.sendVideo(eq(second.getTgId()), any(), eq(secondCaption), eq(secondCaption), any(InlineKeyboardMarkup.class)))
                 .thenReturn(new SentMessageInfo(null, null), new SentMessageInfo(26, null));
 
@@ -408,6 +417,12 @@ class SqliteChallengeIntegrationTest {
         assertThat(selected).hasSize(2);
         DayExercise first = selected.getFirst();
         DayExercise secondSlot = selected.getLast();
+        assertThat(first.isFirstOfDay()).isTrue();
+        assertThat(secondSlot.isFirstOfDay()).isFalse();
+        DaySaying firstChoice = sayings.find(day.getId()).orElseThrow();
+        assertThat(firstChoice.approved()).isFalse();
+        verify(telegram).sendTextWithResult(eq(owner.getTgId()), contains(firstChoice.textEn()), any(InlineKeyboardMarkup.class));
+        verify(telegram).sendTextWithResult(eq(second.getTgId()), contains(firstChoice.textEn()), any(InlineKeyboardMarkup.class));
         assertThat(secondSlot.getExercise().getId()).isEqualTo(regular.getId());
         verify(telegram).sendVideo(eq(owner.getTgId()), any(), eq(ownerCaption), eq(ownerCaption), any(InlineKeyboardMarkup.class));
         verify(telegram, times(2)).sendVideo(eq(second.getTgId()), any(), eq(secondCaption), eq(secondCaption), any(InlineKeyboardMarkup.class));
@@ -419,23 +434,84 @@ class SqliteChallengeIntegrationTest {
         assertThat(dailyRunner.approveReview(first.getId(), 0, owner)).isEqualTo(ProgramActionResult.NO_CHANGES);
         assertThat(dailyRunner.approveReview(secondSlot.getId(), 0, owner)).isEqualTo(ProgramActionResult.SUCCESS);
         dailyRunner.runDaily(programId, previewAt.plusSeconds(120));
-        verify(telegram, never()).sendVideo(eq(GROUP_CHAT), any(), anyString());
+        verify(telegram, never()).sendAlbum(eq(GROUP_CHAT), anyList());
         assertThat(dailyRunner.replaceReview(secondSlot.getId(), 0, first.getExercise().getId(), second)).isEqualTo(ProgramActionResult.NOT_FOUND);
         assertThat(dailyRunner.replaceReview(secondSlot.getId(), 0, replacement.getId(), second)).isEqualTo(ProgramActionResult.SUCCESS);
         assertThat(dailyRunner.approveReview(secondSlot.getId(), 0, owner)).isEqualTo(ProgramActionResult.NOT_FOUND);
 
         dailyRunner.runDaily(programId, publishAt);
-        verify(telegram, never()).sendVideo(eq(GROUP_CHAT), any(), anyString());
+        verify(telegram, never()).sendAlbum(eq(GROUP_CHAT), anyList());
         String replacementCaption = "<b>Другое движение</b>\nFinish with 20 reps.";
         verify(telegram).sendVideo(eq(second.getTgId()), any(), eq(replacementCaption), eq(replacementCaption), any(InlineKeyboardMarkup.class));
         assertThat(dailyRunner.approveReview(secondSlot.getId(), 1, owner)).isEqualTo(ProgramActionResult.SUCCESS);
+        // Даже полностью проверенная тренировка ждёт фразу дня. Устаревший выбор второго администратора не учитывается.
+        dailyRunner.runDaily(programId, publishAt.plusSeconds(60));
+        verify(telegram, never()).sendAlbum(eq(GROUP_CHAT), anyList());
+        assertThat(dailyRunner.reviewSaying(day.getId(), 0, true, outsider)).isEqualTo(ProgramActionResult.NOT_FOUND);
+        assertThat(dailyRunner.reviewSaying(day.getId(), 0, false, owner)).isEqualTo(ProgramActionResult.SUCCESS);
+        assertThat(dailyRunner.reviewSaying(day.getId(), 0, true, second)).isEqualTo(ProgramActionResult.NOT_FOUND);
+        dailyRunner.refreshSayingPreviews(day.getId());
+        DaySaying next = sayings.find(day.getId()).orElseThrow();
+        assertThat(next.sayingId()).isNotEqualTo(firstChoice.sayingId());
+        verify(telegram).editText(eq(owner.getTgId()), eq(16), contains(next.textEn()), any(InlineKeyboardMarkup.class));
+        verify(telegram).editText(eq(second.getTgId()), eq(17), contains(next.textEn()), any(InlineKeyboardMarkup.class));
+        assertThat(dailyRunner.reviewSaying(day.getId(), next.revision(), true, second)).isEqualTo(ProgramActionResult.SUCCESS);
+        assertThat(dailyRunner.reviewSaying(day.getId(), next.revision(), false, owner)).isEqualTo(ProgramActionResult.NO_CHANGES);
         // Просроченный день остаётся доступен планировщику после наступления следующей даты.
         dailyRunner.runDaily(programId, publishAt.plusSeconds(86_400));
         dailyRunner.runDaily(programId, publishAt.plusSeconds(86_460));
-        verify(telegram).sendVideo(eq(GROUP_CHAT), any(), eq("<b>Другое движение</b>"));
-        verify(telegram, times(2)).sendVideo(eq(owner.getTgId()), any(), eq(ownerCaption), eq(ownerCaption), any(InlineKeyboardMarkup.class));
+        verify(telegram).sendAlbum(
+                eq(GROUP_CHAT),
+                argThat(videos -> videos.size() == 2 && videos.getLast().caption().equals("<b>Другое движение</b>"))
+        );
+        verify(telegram).sendAlbum(
+                eq(owner.getTgId()),
+                argThat(videos -> videos.size() == 2 && videos.getLast().caption().equals(replacementCaption))
+        );
+        verify(telegram).sendTextWithResult(eq(GROUP_CHAT), contains(next.textRu()), any(InlineKeyboardMarkup.class));
+        verify(telegram).sendText(eq(owner.getTgId()), contains(next.textEn()), any(InlineKeyboardMarkup.class));
+        assertPublished(day, 12, 14, 13);
         assertThat(days.findById(day.getId()).orElseThrow().getStatus()).isEqualTo("published");
         assertThat(dailyRunner.approveReview(secondSlot.getId(), 1, owner)).isEqualTo(ProgramActionResult.NOT_FOUND);
+    }
+
+    // В выходной администратор получает только фразу для отдыха. После её утверждения и при перевыкладке текст сохраняется.
+    @Test
+    void reviewsRestDaySayingWithoutPreparingExercises() {
+        ProgramDay day = plannedDay();
+        Program program = day.getProgram();
+        program.setRestDayFrequency(1);
+        programs.save(program);
+        day.setDate(day.getDate().plusDays(1));
+        day.setDayIndex(2);
+        days.save(day);
+        int programId = program.getId();
+        TgUser owner = addAdmin(FIRST_USER);
+        addParticipant(day, owner, true);
+        assertThat(dailyRunner.adoptProgram(programId, owner)).isEqualTo(ProgramActionResult.SUCCESS);
+        when(telegram.sendTextWithResult(eq(FIRST_USER), anyString(), any(InlineKeyboardMarkup.class))).thenReturn(new SentMessageInfo(25, null));
+        when(telegram.editText(eq(FIRST_USER), eq(25), anyString(), any())).thenReturn(true);
+        when(telegram.sendTextWithResult(eq(GROUP_CHAT), anyString(), any(Keyboard.class)))
+                .thenReturn(new SentMessageInfo(30, null), new SentMessageInfo(31, null));
+        when(telegram.deleteMessage(GROUP_CHAT, 30)).thenReturn(true);
+        Instant publishAt = day.getDate().atStartOfDay(ZoneOffset.UTC).toInstant();
+        dailyRunner.runDaily(programId, publishAt.minusSeconds(86_400));
+        DaySaying saying = sayings.find(day.getId()).orElseThrow();
+        assertThat(jdbc.queryForObject("SELECT rest_day FROM daily_saying WHERE id = ?", Boolean.class, saying.sayingId())).isTrue();
+        dailyRunner.runDaily(programId, publishAt);
+        verify(telegram).sendTextWithResult(eq(FIRST_USER), contains(saying.textEn()), any(InlineKeyboardMarkup.class));
+        verify(telegram, never()).sendTextWithResult(eq(GROUP_CHAT), anyString(), any(Keyboard.class));
+        assertThat(dayExercises.findByProgramDay_IdOrderById(day.getId())).isEmpty();
+
+        assertThat(dailyRunner.reviewSaying(day.getId(), saying.revision(), true, owner)).isEqualTo(ProgramActionResult.SUCCESS);
+        dailyRunner.runDaily(programId, publishAt.plusSeconds(60));
+        assertPublished(day, 30);
+        verify(telegram).sendText(eq(FIRST_USER), contains(saying.textEn()));
+        assertThat(dailyRunner.republishLastPublishedDay(programId, owner)).isEqualTo(ProgramActionResult.SUCCESS);
+        verify(telegram, times(2)).sendTextWithResult(eq(GROUP_CHAT), contains(saying.textRu()), any(Keyboard.class));
+        verify(telegram, never()).sendAlbum(anyLong(), anyList());
+        assertThat(dailyRunner.reviewSaying(day.getId(), saying.revision(), false, owner)).isEqualTo(ProgramActionResult.NOT_FOUND);
+        assertPublished(day, 31);
     }
 
     // Перевыкладка старого дня без задания не создаёт новое задание задним числом.
@@ -1051,8 +1127,14 @@ class SqliteChallengeIntegrationTest {
     }
 
     private void stubSuccessfulGroupMessages() {
-        when(telegram.sendTextWithResult(eq(GROUP_CHAT), anyString())).thenReturn(new SentMessageInfo(11, null));
-        when(telegram.sendVideo(eq(GROUP_CHAT), any(), anyString())).thenReturn(new SentMessageInfo(12, "telegram-file"));
+        when(telegram.sendAlbum(eq(GROUP_CHAT), anyList())).thenAnswer(invocation -> {
+            List<AlbumVideo> videos = invocation.getArgument(1);
+            List<SentAlbumVideo> sent = new ArrayList<>();
+            for (AlbumVideo video : videos) {
+                sent.add(new SentAlbumVideo(video.exercise(), new SentMessageInfo(12 + 2 * sent.size(), "telegram-file")));
+            }
+            return sent;
+        });
         when(telegram.sendTextWithResult(eq(GROUP_CHAT), anyString(), any(Keyboard.class))).thenReturn(new SentMessageInfo(13, null));
     }
 
@@ -1069,6 +1151,7 @@ class SqliteChallengeIntegrationTest {
     @Import({
             SqliteConfiguration.class, LocalizationConfig.class, BotMessages.class, DailyRunner.class, ExerciseSelector.class,
             RepsCalculator.class, ChallengeKeyboardFactory.class, ChallengeReviewKeyboard.class, ChallengeReviewService.class,
+            DaySayingService.class, DailyAssignmentSender.class,
             UserReminderService.class, UserService.class, CsvImporter.class,
             ExerciseFeedbackService.class, ExerciseAlternativeService.class, PersonalExerciseSender.class, ExerciseFeedbackKeyboard.class,
             ExerciseCatalogEditor.class, ExerciseEditorKeyboard.class, CatalogScreen.class, ConversationService.class, ChallengeAdminService.class,

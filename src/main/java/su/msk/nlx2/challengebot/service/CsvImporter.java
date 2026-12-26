@@ -30,6 +30,7 @@ public class CsvImporter {
     private static final String HEADER_TYPE_NAME = "type_name";
     private static final String HEADER_DIFFICULTY = "difficulty";
     private static final String HEADER_BASE_REPS = "base_reps";
+    private static final String HEADER_VARIANT_REPS_PERCENT = "variant_reps_percent";
     private static final String HEADER_IS_STATIC_REPS = "is_static_reps";
     private static final String HEADER_STATIC_REPS = "static_reps";
     private static final String HEADER_REPS_UNIT = "reps_unit";
@@ -95,6 +96,10 @@ public class CsvImporter {
             }
             exercise.setDifficulty(Integer.parseInt(difficulty));
         }
+        String variantRepsPercent = getOptionalValue(record, HEADER_VARIANT_REPS_PERCENT);
+        if (variantRepsPercent != null) {
+            exercise.setVariantRepsPercent(parseInteger(record, HEADER_VARIANT_REPS_PERCENT, variantRepsPercent, 1));
+        }
         exercise.setName(name);
         exercise.getTypes().clear();
         exercise.getTypes().addAll(types);
@@ -152,15 +157,19 @@ public class CsvImporter {
     }
 
     private Integer getNonNegativeInteger(CSVRecord record, String header) {
-        String value = getRequiredValue(record, header);
+        return parseInteger(record, header, getRequiredValue(record, header), 0);
+    }
+
+    private int parseInteger(CSVRecord record, String header, String value, int minimum) {
+        String error = "Поле \"" + header + "\" должно быть целым числом " + minimum + " или больше.";
         try {
             int number = Integer.parseInt(value);
-            if (number < 0) {
-                throw rowError(record, "Поле \"" + header + "\" должно быть целым числом 0 или больше.");
+            if (number < minimum) {
+                throw rowError(record, error);
             }
             return number;
         } catch (NumberFormatException e) {
-            throw rowError(record, "Поле \"" + header + "\" должно быть целым числом 0 или больше.");
+            throw rowError(record, error);
         }
     }
 

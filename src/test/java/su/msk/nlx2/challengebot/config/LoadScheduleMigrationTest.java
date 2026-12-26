@@ -28,7 +28,7 @@ class LoadScheduleMigrationTest {
         String url = createV3();
         try (HikariDataSource pool = open(url)) {
             JdbcTemplate db = new JdbcTemplate(pool);
-            assertThat(db.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(6);
+            assertThat(db.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(7);
             assertThat(db.queryForObject("SELECT daily_growth_percent FROM program WHERE id = 1", String.class)).isEqualTo("5");
             assertThat(db.queryForObject("SELECT rest_rollback_percent FROM program WHERE id = 1", String.class)).isEqualTo("50");
             // После четырёх тренировок отдых вычитает 10 процентных пунктов, шестой день повторяет этот коэффициент.

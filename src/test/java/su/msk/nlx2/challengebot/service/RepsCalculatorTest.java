@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import su.msk.nlx2.challengebot.model.Exercise;
 import su.msk.nlx2.challengebot.model.ProgramDay;
 import su.msk.nlx2.challengebot.model.TgUser;
+import su.msk.nlx2.challengebot.model.type.RepsUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -27,8 +28,27 @@ class RepsCalculatorTest {
         assertThat(reps(exercise("1", 20, 0), firstDay, user, "0.6")).isEqualTo(38);
     }
 
-    // Календарная прибавка применяется только к динамическому основному движению на первом месте.
-    // Перестановка, замена на обычное движение и фиксированный режим сохраняют влияние личных оценок.
+    // Вариант первого упражнения получает поправку уже в день 1. Без замера применяется база карточки.
+    @Test
+    void adjustsTheStartingLoadBeforeRoundingForEachMovement() {
+        TgUser user = new TgUser();
+        user.setMaxPullUps(25);
+        user.setMaxPushUps(41);
+        ProgramDay firstDay = new ProgramDay();
+        firstDay.setDayIndex(1);
+        Exercise pullUps = exercise("1", 10, 0);
+        pullUps.setVariantRepsPercent(75);
+        Exercise pushUps = exercise("2", 16, 0);
+        pushUps.setVariantRepsPercent(60);
+
+        // Если округлить базу 37,5 до умножения на 75%, получилось бы 29 вместо 28.
+        assertThat(reps(pullUps, firstDay, user, "0.6")).isEqualTo(28);
+        assertThat(reps(pushUps, firstDay, user, "0.6")).isEqualTo(37);
+        user.setMaxPushUps(null);
+        assertThat(reps(pushUps, firstDay, user, "1")).isEqualTo(16);
+    }
+
+    // Поправка варианта сочетается с календарной прибавкой и личной оценкой только для динамических повторений на первом месте.
     @Test
     void growsOnlyFirstDynamicPullUpsOrPushUps() {
         ProgramDay day = new ProgramDay();
@@ -39,11 +59,16 @@ class RepsCalculatorTest {
         user.setMaxPushUps(40);
         // Модератор может перенести основное движение с первого места на другое.
         Exercise pullUps = exercise("1", 15, 0);
-        assertThat(reps(pullUps, day, user, "0.8")).isEqualTo(32);
+        pullUps.setVariantRepsPercent(75);
+        assertThat(reps(pullUps, day, user, "0.8")).isEqualTo(24);
         assertThat(calculator.calculatePersonalReps(pullUps, day, user, new BigDecimal("0.8"), false)).isEqualTo(30);
         assertThat(reps(exercise("2", 10, 0), day, user, "1")).isEqualTo(63);
         assertThat(reps(exercise(null, 98, 2), day, user, "0.8")).isEqualTo(80);
         assertThat(reps(exercise(null, 10, 0), day, user, "1.25")).isEqualTo(13);
+        // Секунды и фиксированная нагрузка могут встречаться в старых карточках основных групп.
+        pullUps.setRepsUnit(RepsUnit.SEC);
+        assertThat(reps(pullUps, day, user, "0.8")).isEqualTo(32);
+        pullUps.setRepsUnit(RepsUnit.REPS);
         pullUps.setStaticReps(true);
         assertThat(reps(pullUps, day, user, "0.8")).isEqualTo(30);
     }

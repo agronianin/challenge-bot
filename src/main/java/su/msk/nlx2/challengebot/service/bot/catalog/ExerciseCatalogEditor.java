@@ -239,6 +239,7 @@ public class ExerciseCatalogEditor {
             case ENABLED -> messages.text(locale, Boolean.TRUE.equals(exercise.getEnabled()) ? "editor.on" : "editor.off");
             case UNIT -> messages.text(locale, exercise.getRepsUnit() == RepsUnit.SEC ? "editor.seconds" : "editor.reps");
             case VIDEO -> currentVideo(locale, exercise);
+            case VARIANT_REPS_PERCENT -> exercise.getVariantRepsPercent() + "%";
             default -> displayValue(locale, field.readFrom(exercise), 900);
         };
     }
@@ -394,7 +395,7 @@ public class ExerciseCatalogEditor {
                 yield value < 0 ? null : value;
             }
             case NAME -> shortText(text, 200);
-            case ALTERNATIVE -> {
+            case ALTERNATIVE, VARIANT_REPS_PERCENT -> {
                 int value = parseInteger(text.trim(), -1);
                 yield value > 0 ? value : null;
             }

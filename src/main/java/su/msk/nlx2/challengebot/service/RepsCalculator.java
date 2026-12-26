@@ -6,6 +6,7 @@ import org.springframework.stereotype.Service;
 import su.msk.nlx2.challengebot.model.Exercise;
 import su.msk.nlx2.challengebot.model.ProgramDay;
 import su.msk.nlx2.challengebot.model.TgUser;
+import su.msk.nlx2.challengebot.model.type.RepsUnit;
 
 @Service
 public class RepsCalculator {
@@ -20,10 +21,11 @@ public class RepsCalculator {
         if (standard.signum() == 0) {
             return 0;
         }
-        String group = exercise.normalizedSelectionGroup();
-        boolean mainExercise = Exercise.PULL_UPS_GROUP.equals(group) || Exercise.PUSH_UPS_GROUP.equals(group);
-        boolean applyGrowth = firstOfDay && mainExercise && !Boolean.TRUE.equals(exercise.getStaticReps());
-        BigDecimal dayCoefficient = applyGrowth ? day.getLoadCoefficient() : BigDecimal.ONE;
+        boolean firstDynamicMain = firstOfDay && exercise.isMainExercise() && !Boolean.TRUE.equals(exercise.getStaticReps());
+        if (hasMeasuredMaximum && firstDynamicMain && exercise.getRepsUnit() == RepsUnit.REPS) {
+            standard = standard.multiply(BigDecimal.valueOf(exercise.getVariantRepsPercent(), 2));
+        }
+        BigDecimal dayCoefficient = firstDynamicMain ? day.getLoadCoefficient() : BigDecimal.ONE;
         boolean useStartingLoad = hasMeasuredMaximum && Integer.valueOf(1).equals(day.getDayIndex());
         BigDecimal load = useStartingLoad ? standard : standard.multiply(dayCoefficient).multiply(multiplier);
         return load.setScale(0, RoundingMode.HALF_UP)

@@ -20,7 +20,7 @@ import java.sql.Statement;
 @Configuration(proxyBeanMethods = false)
 public class SqliteConfiguration {
     private static final String JDBC_PREFIX = "jdbc:sqlite:";
-    private static final int SCHEMA_VERSION = 6;
+    private static final int SCHEMA_VERSION = 7;
 
     @Bean
     HikariDataSource dataSource(Environment environment) throws IOException, SQLException {

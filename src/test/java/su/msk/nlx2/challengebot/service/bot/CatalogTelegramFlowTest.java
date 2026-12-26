@@ -53,10 +53,10 @@ class CatalogTelegramFlowTest {
     private static final int EDITOR_MESSAGE_ID = 3;
     private static final int PROMPT_MESSAGE_ID = 4;
     private static final int VIDEO_MESSAGE_ID = 5;
-    private static final String PULL_UPS_PROMPT = "⬆️ Максимум подтягиваний\n\nПрямо сейчас прыгни на ближайший турник и подтягивайся, "
-            + "пока не сможешь выжать больше ни одного раза. После этого напиши мне количество";
-    private static final String PUSH_UPS_PROMPT = "💪 Максимум отжиманий\n\nПрямо сейчас прими упор лёжа и отжимайся, "
-            + "пока не сможешь выжать больше ни одного раза. После этого напиши мне количество";
+    private static final String PULL_UPS_PROMPT = "⬆️ Максимум подтягиваний\n\nПрямо сейчас прыгни на ближайший турник и подтягивайся "
+            + "обычным прямым хватом, пока не сможешь выжать больше ни одного раза. После этого напиши мне количество";
+    private static final String PUSH_UPS_PROMPT = "💪 Максимум отжиманий\n\nПрямо сейчас прими упор лёжа и делай классические "
+            + "отжимания от пола, пока не сможешь выжать больше ни одного раза. После этого напиши мне количество";
 
     @TempDir
     static Path databaseDirectory;

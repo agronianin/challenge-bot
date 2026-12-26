@@ -6,6 +6,7 @@
         <result property="name" column="name"/>
         <result property="difficulty" column="difficulty"/>
         <result property="baseReps" column="base_reps"/>
+        <result property="variantRepsPercent" column="variant_reps_percent"/>
         <result property="staticReps" column="is_static_reps"/>
         <result property="staticRepsValue" column="static_reps"/>
         <result property="repsUnit" column="reps_unit"/>
@@ -47,7 +48,8 @@
 
     <insert id="insert" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
         INSERT INTO exercise (
-            name, base_reps, is_static_reps, static_reps, reps_unit, enabled, selection_group, comment, video_path, file_id, difficulty
+            name, base_reps, is_static_reps, static_reps, reps_unit, enabled, selection_group, comment, video_path, file_id,
+            difficulty, variant_reps_percent
         )
         VALUES (
             #{name},
@@ -60,7 +62,8 @@
             #{comment},
             #{videoPath},
             #{fileId},
-            #{difficulty}
+            #{difficulty},
+            #{variantRepsPercent}
         )
     </insert>
 
@@ -69,6 +72,7 @@
         SET name = #{name},
             difficulty = #{difficulty},
             base_reps = #{baseReps},
+            variant_reps_percent = #{variantRepsPercent},
             is_static_reps = #{staticReps},
             static_reps = #{staticRepsValue},
             reps_unit = #{repsUnit},

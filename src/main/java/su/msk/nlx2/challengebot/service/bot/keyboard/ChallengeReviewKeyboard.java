@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Locale;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+import su.msk.nlx2.challengebot.model.DayExercise;
 import su.msk.nlx2.challengebot.model.Exercise;
 import su.msk.nlx2.challengebot.service.BotMessages;
 
@@ -25,12 +26,20 @@ public class ChallengeReviewKeyboard {
         );
     }
 
-    public InlineKeyboardMarkup actions(Locale locale, int assignmentId, int revision) {
-        String scope = PREFIX + assignmentId + ":" + revision + ":";
-        return new InlineKeyboardMarkup(
-                new InlineKeyboardButton(messages.text(locale, "challenge.review.approve_button")).callbackData(scope + "approve"),
+    public InlineKeyboardMarkup actions(Locale locale, DayExercise assignment) {
+        String scope = PREFIX + assignment.getId() + ":" + assignment.getReviewRevision() + ":";
+        InlineKeyboardMarkup markup = new InlineKeyboardMarkup();
+        if (!assignment.isReviewApproved() && Boolean.TRUE.equals(assignment.getExercise().getEnabled())) {
+            markup.addRow(new InlineKeyboardButton(messages.text(locale, "challenge.review.approve_button")).callbackData(scope + "approve"));
+        }
+        return markup.addRow(
+                new InlineKeyboardButton(messages.text(locale, "catalog.edit")).callbackData(scope + "edit"),
                 new InlineKeyboardButton(messages.text(locale, "challenge.review.replace_button")).callbackData(scope + "options")
         );
+    }
+
+    public InlineKeyboardMarkup editing(Locale locale, int assignmentId, int revision) {
+        return new InlineKeyboardMarkup(back(locale, PREFIX + assignmentId + ":" + revision + ":"));
     }
 
     public InlineKeyboardMarkup replacementOptions(Locale locale, int assignmentId, int revision, List<Exercise> options, int requestedPage) {
@@ -49,6 +58,10 @@ public class ChallengeReviewKeyboard {
         if (page < lastPage) {
             markup.addRow(new InlineKeyboardButton(messages.text(locale, "challenge.review.next_page")).callbackData(scope + "page:" + (page + 1)));
         }
-        return markup;
+        return markup.addRow(back(locale, scope));
+    }
+
+    private InlineKeyboardButton back(Locale locale, String scope) {
+        return new InlineKeyboardButton(messages.text(locale, "challenge.review.back")).callbackData(scope + "back");
     }
 }

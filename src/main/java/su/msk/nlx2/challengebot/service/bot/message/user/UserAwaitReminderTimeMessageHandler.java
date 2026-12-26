@@ -9,8 +9,7 @@ import java.time.format.DateTimeFormatter;
 import lombok.RequiredArgsConstructor;
 import su.msk.nlx2.challengebot.service.bot.keyboard.AdminKeyboardFactory;
 import su.msk.nlx2.challengebot.service.bot.MessageSender;
-import su.msk.nlx2.challengebot.service.bot.conversation.ConversationService;
-import su.msk.nlx2.challengebot.service.bot.keyboard.UserKeyboardFactory;
+import su.msk.nlx2.challengebot.service.bot.conversation.MenuDialog;
 import su.msk.nlx2.challengebot.service.BotMessages;
 import su.msk.nlx2.challengebot.service.UserReminderService;
 import su.msk.nlx2.challengebot.model.type.ConversationStep;
@@ -24,8 +23,7 @@ public class UserAwaitReminderTimeMessageHandler extends MessageHandler {
     private final MessageSender messageSender;
     private final BotMessages botMessages;
     private final UserReminderService userReminderService;
-    private final ConversationService conversationService;
-    private final UserKeyboardFactory userKeyboardFactory;
+    private final MenuDialog dialog;
     private final AdminKeyboardFactory adminKeyboardFactory;
 
     @Override
@@ -53,11 +51,6 @@ public class UserAwaitReminderTimeMessageHandler extends MessageHandler {
             );
             return;
         }
-        conversationService.clear(context.tgUserId());
-        messageSender.sendText(
-                context.privateChatId(),
-                botMessages.text(context.locale(), "user.reminder.added", remindTime.format(TIME_FORMATTER)),
-                userKeyboardFactory.mainMenu(context.locale(), context.admin(), context.activeParticipant())
-        );
+        dialog.finish(context, botMessages.text(context.locale(), "user.reminder.added", remindTime.format(TIME_FORMATTER)));
     }
 }

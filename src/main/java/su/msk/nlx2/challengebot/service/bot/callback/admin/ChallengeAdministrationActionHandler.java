@@ -11,8 +11,7 @@ import su.msk.nlx2.challengebot.model.type.ProgramActionResult;
 import su.msk.nlx2.challengebot.service.BotMessages;
 import su.msk.nlx2.challengebot.service.ChallengeAdminService;
 import su.msk.nlx2.challengebot.service.DailyRunner;
-import su.msk.nlx2.challengebot.service.bot.MessageSender;
-import su.msk.nlx2.challengebot.service.bot.conversation.ConversationService;
+import su.msk.nlx2.challengebot.service.bot.conversation.MenuDialog;
 import su.msk.nlx2.challengebot.service.bot.keyboard.AdminKeyboardFactory;
 import su.msk.nlx2.challengebot.service.bot.update.PrivateChatUpdateHandler;
 
@@ -25,8 +24,7 @@ public class ChallengeAdministrationActionHandler {
     private final BotMessages messages;
     private final ChallengeAdminService challenges;
     private final DailyRunner dailyRunner;
-    private final ConversationService conversations;
-    private final MessageSender sender;
+    private final MenuDialog dialog;
     private final AdminKeyboardFactory keyboard;
     private final PrivateChatUpdateHandler privateChat;
 
@@ -34,38 +32,37 @@ public class ChallengeAdministrationActionHandler {
         String[] parts = callback.data().split(":", -1);
         int programId = parts.length == 3 ? parseId(parts[2]) : -1;
         if (programId <= 0) {
-            answer(callback, user, UNAVAILABLE);
+            showResult(callback, user, UNAVAILABLE);
             return;
         }
         switch (parts[1]) {
             case "adopt" -> {
                 ProgramActionResult result = dailyRunner.adoptProgram(programId, user);
-                answer(callback, user, result == ProgramActionResult.SUCCESS ? "admin.challenge.adopted" : UNAVAILABLE);
-                privateChat.showManageChallenges(user.getTgId(), callback.maybeInaccessibleMessage().messageId(), user);
+                showResult(callback, user, result == ProgramActionResult.SUCCESS ? "admin.challenge.adopted" : UNAVAILABLE);
             }
             case "appoint" -> {
                 if (!challenges.canAppointAdministrators(programId, user)) {
-                    answer(callback, user, UNAVAILABLE);
+                    showResult(callback, user, UNAVAILABLE);
                     return;
                 }
-                conversations.start(user.getTgId(), ConversationStep.ADD_CHALLENGE_ADMIN_AWAIT_USER).setChallengeAdminProgramId(programId);
-                answer(callback, user, null);
-                sender.sendText(
+                bot.execute(new AnswerCallbackQuery(callback.id()));
+                dialog.begin(
                         user.getTgId(),
+                        callback.maybeInaccessibleMessage().messageId(),
+                        user.getLocale(),
+                        ConversationStep.ADD_CHALLENGE_ADMIN_AWAIT_USER,
                         messages.text(user.getLocale(), "admin.challenge.appoint_select", programId),
                         keyboard.addChallengeAdminKeyboard(user.getLocale(), programId)
-                );
+                ).ifPresent(session -> session.setChallengeAdminProgramId(programId));
             }
-            default -> answer(callback, user, UNAVAILABLE);
+            default -> showResult(callback, user, UNAVAILABLE);
         }
     }
 
-    private void answer(CallbackQuery callback, TgUser user, String key) {
-        AnswerCallbackQuery response = new AnswerCallbackQuery(callback.id());
-        if (key != null) {
-            response.text(messages.text(user.getLocale(), key));
-        }
-        bot.execute(response);
+    private void showResult(CallbackQuery callback, TgUser user, String key) {
+        String text = messages.text(user.getLocale(), key);
+        bot.execute(new AnswerCallbackQuery(callback.id()).text(text));
+        privateChat.showManageChallenges(user.getTgId(), callback.maybeInaccessibleMessage().messageId(), user, text);
     }
 
     private int parseId(String text) {

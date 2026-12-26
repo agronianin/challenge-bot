@@ -17,6 +17,6 @@ public class UserMenuSetMaxPushUpsActionHandler extends UserMenuActionHandler {
 
     @Override
     public void handle(UserMenuActionContext context) {
-        privateChatUpdateHandler.startSetMaxPushUps(context.privateChatId(), context.user());
+        privateChatUpdateHandler.startSetMaxPushUps(context.privateChatId(), context.messageId(), context.user());
     }
 }

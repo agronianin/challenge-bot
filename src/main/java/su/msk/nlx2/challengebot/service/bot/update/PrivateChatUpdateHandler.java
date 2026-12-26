@@ -2,7 +2,6 @@ package su.msk.nlx2.challengebot.service.bot.update;
 
 import com.pengrad.telegrambot.model.Message;
 import com.pengrad.telegrambot.model.request.InlineKeyboardMarkup;
-import com.pengrad.telegrambot.model.request.Keyboard;
 import com.pengrad.telegrambot.model.request.ReplyKeyboardRemove;
 import java.util.List;
 import java.util.Locale;
@@ -23,6 +22,7 @@ import su.msk.nlx2.challengebot.service.bot.catalog.CatalogScreen;
 import su.msk.nlx2.challengebot.service.bot.catalog.ExerciseCatalogEditor;
 import su.msk.nlx2.challengebot.service.bot.context.BotRequestContextResolver;
 import su.msk.nlx2.challengebot.service.bot.conversation.ConversationService;
+import su.msk.nlx2.challengebot.service.bot.conversation.MenuDialog;
 import su.msk.nlx2.challengebot.service.bot.keyboard.AdminKeyboardFactory;
 import su.msk.nlx2.challengebot.service.bot.keyboard.UserKeyboardFactory;
 import su.msk.nlx2.challengebot.service.bot.message.MessageHandlerContext;
@@ -42,6 +42,7 @@ public class PrivateChatUpdateHandler {
     private final UserKeyboardFactory userKeyboardFactory;
     private final AdminKeyboardFactory adminKeyboardFactory;
     private final ConversationService conversationService;
+    private final MenuDialog menuDialog;
     private final ChallengeAdminService challengeAdminService;
     private final ChallengeParticipationService challengeParticipationService;
     private final MessageHandlerProvider messageHandlerProvider;
@@ -53,7 +54,7 @@ public class PrivateChatUpdateHandler {
         long privateChatId = message.chat().id();
         ConversationSession session = conversationService.find(user.getTgId()).orElse(null);
         if (botRequestContextResolver.isCancel(message, adminKeyboardFactory.cancelLabel(user.getLocale()))) {
-            handleCancel(privateChatId, user);
+            closeDialog(privateChatId, user, "common.action_cancelled");
             return;
         }
         boolean setup = FirstAdminInvite.isCommand(message.text());
@@ -62,85 +63,104 @@ public class PrivateChatUpdateHandler {
             messageSender.sendText(privateChatId, botMessages.text(user.getLocale(), key));
         }
         if (setup || "/start".equals(message.text())) {
+            if (session != null && session.getStep().usesReplyKeyboard()) {
+                messageSender.sendText(privateChatId, botMessages.text(user.getLocale(), "common.action_cancelled"), new ReplyKeyboardRemove());
+            }
             closeCatalog(privateChatId, null);
             conversationService.clear(user.getTgId());
             session = null;
         }
         if (session != null) {
+            if (session.getStep().requiresAdmin() && !user.isAdmin()) {
+                closeDialog(privateChatId, user, "menu.admin.unavailable");
+                return;
+            }
             handleConversationMessage(message, user, session);
             return;
         }
         if (user.getMaxPullUps() == null) {
-            pullUpsHandler.start(privateChatId, user.getTgId(), user.getLocale(), true);
+            pullUpsHandler.start(privateChatId, null, user.getLocale(), true);
             return;
         }
         if (user.getMaxPushUps() == null) {
-            startSetMaxPushUps(privateChatId, user);
+            startSetMaxPushUps(privateChatId, null, user);
             return;
         }
         if (message.text() == null) {
             return;
         }
-        showMainMenu(privateChatId, user);
+        closeCatalog(privateChatId, null);
+        showMainMenu(privateChatId, null, user);
     }
 
-    public void showUserReminders(long chatId, TgUser user) {
+    public void showUserReminders(long chatId, Integer messageId, TgUser user, String result) {
+        Locale locale = user.getLocale();
         List<UserReminder> reminders = userReminderService.findByTgUserId(user.getTgId());
         if (reminders.isEmpty()) {
-            messageSender.sendText(chatId, botMessages.text(user.getLocale(), "user.reminder.list.empty"), mainMenuKeyboard(user));
+            showInlineMenu(chatId, messageId, withResult(botMessages.text(locale, "user.reminder.list.empty"), result), mainMenuKeyboard(user));
             return;
         }
-        StringBuilder text = new StringBuilder(botMessages.text(user.getLocale(), "user.reminder.list.title")).append('\n');
+        StringBuilder text = new StringBuilder(botMessages.text(locale, "user.reminder.list.title")).append('\n');
         for (int i = 0; i < reminders.size(); i++) {
             text.append(i + 1).append(". ").append(UserKeyboardFactory.formatReminder(reminders.get(i))).append('\n');
         }
-        text.append('\n').append(botMessages.text(user.getLocale(), "user.reminder.list.delete_hint"));
-        messageSender.sendText(chatId, text.toString(), userKeyboardFactory.remindersKeyboard(user.getLocale(), reminders));
-    }
-
-    public void showMainMenu(long chatId, TgUser user) {
-        showMainMenu(chatId, null, user);
+        text.append('\n').append(botMessages.text(locale, "user.reminder.list.delete_hint"));
+        showInlineMenu(chatId, messageId, withResult(text.toString(), result), userKeyboardFactory.remindersKeyboard(locale, reminders));
     }
 
     public void showMainMenu(long chatId, Integer messageId, TgUser user) {
-        closeCatalog(chatId, messageId);
-        showInlineMenu(chatId, messageId, botMessages.text(user.getLocale(), "menu.main"), mainMenuKeyboard(user));
+        showMainMenu(chatId, messageId, user, null);
     }
 
-    public void startSetMaxPullUps(long chatId, TgUser user) {
-        pullUpsHandler.start(chatId, user.getTgId(), user.getLocale(), false);
+    public void showMainMenu(long chatId, Integer messageId, TgUser user, String result) {
+        showInlineMenu(chatId, messageId, withResult(botMessages.text(user.getLocale(), "menu.main"), result), mainMenuKeyboard(user));
     }
 
-    public void startSetMaxPushUps(long chatId, TgUser user) {
-        pushUpsHandler.start(chatId, user.getTgId(), user.getLocale());
+    public void showJoinResult(TgUser user, String result) {
+        // Вступление из группы не должно сбросить ввод, уже открытый в личке.
+        if (conversationService.find(user.getTgId()).isPresent()) {
+            messageSender.sendText(user.getTgId(), result);
+            return;
+        }
+        showMainMenu(user.getTgId(), null, user, result);
     }
 
-    public void startAddReminder(long chatId, TgUser user) {
-        conversationService.start(user.getTgId(), ConversationStep.AWAIT_REMINDER_TIME);
-        messageSender.sendText(
+    public boolean awaitingReply(TgUser user) {
+        return conversationService.find(user.getTgId()).map(session -> session.getStep().usesReplyKeyboard()).orElse(false);
+    }
+
+    public void startSetMaxPullUps(long chatId, Integer messageId, TgUser user) {
+        pullUpsHandler.start(chatId, messageId, user.getLocale(), false);
+    }
+
+    public void startSetMaxPushUps(long chatId, Integer messageId, TgUser user) {
+        pushUpsHandler.start(chatId, messageId, user.getLocale());
+    }
+
+    public void startAddReminder(long chatId, Integer messageId, TgUser user) {
+        menuDialog.begin(
                 chatId,
+                messageId,
+                user.getLocale(),
+                ConversationStep.AWAIT_REMINDER_TIME,
                 botMessages.text(user.getLocale(), "user.reminder.ask_time"),
                 adminKeyboardFactory.cancelOnly(user.getLocale())
         );
     }
 
-    public void showLocaleSelection(long chatId, TgUser user) {
-        messageSender.sendText(
-                chatId,
-                botMessages.text(user.getLocale(), "locale.choose"),
-                userKeyboardFactory.languageKeyboard(user.getLocale())
-        );
+    public void showLocaleSelection(long chatId, Integer messageId, TgUser user) {
+        Locale locale = user.getLocale();
+        showInlineMenu(chatId, messageId, botMessages.text(locale, "locale.choose"), userKeyboardFactory.languageKeyboard(locale));
     }
 
-    public void giveUp(long chatId, TgUser user) {
+    public void giveUp(long chatId, Integer messageId, TgUser user) {
         int count = challengeParticipationService.giveUpActiveParticipations(user.getTgId());
         user.setActiveParticipant(false);
         String key = count > 0 ? "user.participation.give_up.success" : "user.participation.give_up.not_found";
-        messageSender.sendText(chatId, botMessages.text(user.getLocale(), key), mainMenuKeyboard(user));
+        showMainMenu(chatId, messageId, user, botMessages.text(user.getLocale(), key));
     }
 
     public void showAdminSectionMenu(long chatId, Integer messageId, Locale locale) {
-        closeCatalog(chatId, messageId);
         showInlineMenu(chatId, messageId, botMessages.text(locale, "menu.admin.section"), adminKeyboardFactory.adminSectionMenu(locale));
     }
 
@@ -154,10 +174,18 @@ public class PrivateChatUpdateHandler {
     }
 
     public void showManageChallenges(long chatId, Integer messageId, TgUser user) {
+        showManageChallenges(chatId, messageId, user, null);
+    }
+
+    public void showManageChallenges(long chatId, Integer messageId, TgUser user, String result) {
         Locale locale = user.getLocale();
         List<AdminChallengeView> challenges = challengeAdminService.findManageablePrograms(user);
         String text = challenges.isEmpty() ? botMessages.text(locale, "admin.challenge.list.empty") : buildManageChallengesText(challenges, locale);
-        showInlineMenu(chatId, messageId, text, adminKeyboardFactory.manageChallengesKeyboard(locale, challenges));
+        showInlineMenu(chatId, messageId, withResult(text, result), adminKeyboardFactory.manageChallengesKeyboard(locale, challenges));
+    }
+
+    private String withResult(String text, String result) {
+        return result == null ? text : result + "\n\n" + text;
     }
 
     private void showInlineMenu(long chatId, Integer messageId, String text, InlineKeyboardMarkup keyboard) {
@@ -172,7 +200,7 @@ public class PrivateChatUpdateHandler {
         }
     }
 
-    private void closeCatalog(long chatId, Integer keepMessageId) {
+    void closeCatalog(long chatId, Integer keepMessageId) {
         exerciseCatalogEditor.close(chatId);
         catalogScreen.close(chatId, keepMessageId);
     }
@@ -181,7 +209,7 @@ public class PrivateChatUpdateHandler {
         StringBuilder text = new StringBuilder(botMessages.text(locale, "admin.challenge.list.title")).append('\n').append('\n');
         for (AdminChallengeView challenge : challenges) {
             text.append('#').append(challenge.id()).append(" | ")
-                    .append(challenge.chatTitle().replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")).append('\n')
+                    .append(BotMessages.escapeHtml(challenge.chatTitle())).append('\n')
                     .append(botMessages.text(
                             locale,
                             "admin.challenge.item_status",
@@ -196,11 +224,13 @@ public class PrivateChatUpdateHandler {
         return text.toString().trim();
     }
 
-    private void handleCancel(long chatId, TgUser user) {
+    private void closeDialog(long chatId, TgUser user, String resultKey) {
         closeCatalog(chatId, null);
         conversationService.clear(user.getTgId());
-        Keyboard keyboard = user.hasTrainingMaxima() ? mainMenuKeyboard(user) : new ReplyKeyboardRemove();
-        messageSender.sendText(chatId, botMessages.text(user.getLocale(), "common.action_cancelled"), keyboard);
+        messageSender.sendText(chatId, botMessages.text(user.getLocale(), resultKey), new ReplyKeyboardRemove());
+        if (user.hasTrainingMaxima()) {
+            messageSender.sendText(chatId, botMessages.text(user.getLocale(), "menu.main"), mainMenuKeyboard(user));
+        }
     }
 
     private void handleConversationMessage(Message message, TgUser user, ConversationSession session) {

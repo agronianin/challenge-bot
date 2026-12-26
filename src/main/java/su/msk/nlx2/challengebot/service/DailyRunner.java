@@ -5,9 +5,11 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -20,21 +22,21 @@ import su.msk.nlx2.challengebot.model.Exercise;
 import su.msk.nlx2.challengebot.model.Program;
 import su.msk.nlx2.challengebot.model.ProgramDay;
 import su.msk.nlx2.challengebot.model.ProgramDayMessage;
+import su.msk.nlx2.challengebot.model.ReviewSource;
 import su.msk.nlx2.challengebot.model.TgUser;
-import su.msk.nlx2.challengebot.model.bot.PersonalExercise;
+import su.msk.nlx2.challengebot.model.bot.ReviewMessage;
+import su.msk.nlx2.challengebot.model.message.ReviewEdit;
 import su.msk.nlx2.challengebot.model.type.ProgramActionResult;
 import su.msk.nlx2.challengebot.model.type.ProgramStatus;
 import su.msk.nlx2.challengebot.repository.DayExerciseRepository;
 import su.msk.nlx2.challengebot.repository.ExerciseRepository;
-import su.msk.nlx2.challengebot.repository.ProgramAdminRepository;
 import su.msk.nlx2.challengebot.repository.ProgramDayRepository;
 import su.msk.nlx2.challengebot.repository.ProgramDayMessageRepository;
 import su.msk.nlx2.challengebot.repository.ProgramParticipantRepository;
 import su.msk.nlx2.challengebot.repository.ProgramRepository;
 import su.msk.nlx2.challengebot.service.bot.DailyAssignmentSender;
+import su.msk.nlx2.challengebot.service.bot.ExerciseReviewSender;
 import su.msk.nlx2.challengebot.service.bot.MessageSender;
-import su.msk.nlx2.challengebot.service.bot.PersonalExerciseSender;
-import su.msk.nlx2.challengebot.service.bot.keyboard.ChallengeReviewKeyboard;
 
 @Service
 @Slf4j
@@ -52,17 +54,14 @@ public class DailyRunner {
     private final ProgramParticipantRepository programParticipantRepository;
     private final ProgramDayMessageRepository programDayMessageRepository;
     private final ExerciseSelector exerciseSelector;
-    private final ExerciseFeedbackService exerciseFeedbackService;
-    private final PersonalExerciseSender personalExerciseSender;
+    private final ExerciseReviewSender reviews;
     private final MessageSender messageSender;
     private final BotMessages botMessages;
     private final BotProperties botProperties;
     private final DailyAssignmentSender assignments;
     private final DaySayingService sayings;
-    private final ChallengeReviewKeyboard reviewKeyboard;
     private final ChallengeReviewService challengeReviews;
     private final ChallengeAdminService challengeAdmins;
-    private final ProgramAdminRepository programAdmins;
 
     @Scheduled(fixedDelayString = "${challenge.scheduler.publish-check-delay-ms:60000}")
     public void publishDueDays() {
@@ -111,6 +110,36 @@ public class DailyRunner {
         return challengeReviews.replace(assignmentId, revision, exerciseId, user);
     }
 
+    public synchronized void refreshExercisePreviews(int dayId) {
+        programDayRepository.findById(dayId)
+                .filter(day -> day.isReviewRequired() && DAY_STATUS_PLANNED.equals(day.getStatus()))
+                .filter(day -> PUBLISHABLE_PROGRAM_STATUSES.contains(day.getProgram().getStatus()))
+                .ifPresent(day -> reviews.sendPreviews(day, dayExerciseRepository.findByProgramDay_IdOrderById(dayId)));
+    }
+
+    // Проверка версии и изменение каталога не должны пересечься с публикацией уже подтверждённого дня.
+    public Integer editExercise(int exerciseId, ReviewEdit review, Supplier<Integer> change) {
+        return updateCatalog(() -> {
+            if (review != null && challengeReviews.currentEdit(review).filter(entry -> entry.getExercise().getId() == exerciseId).isEmpty()) {
+                return 0;
+            }
+            return change.get();
+        });
+    }
+
+    synchronized <T> T updateCatalog(Supplier<T> write) {
+        List<Integer> affectedDays = new ArrayList<>();
+        T updated = transactions.execute(status -> {
+            Map<Integer, ReviewSource> before = dayExerciseRepository.findReviewSources();
+            T result = write.get();
+            affectedDays.addAll(challengeReviews.renewChangedReviews(before));
+            return result;
+        });
+        // Новые карточки отправляем только после успешной фиксации всей правки или всего CSV.
+        affectedDays.forEach(this::refreshExercisePreviews);
+        return updated;
+    }
+
     public synchronized ProgramActionResult reviewSaying(int dayId, int revision, boolean approve, TgUser user) {
         return sayings.review(dayId, revision, approve, user);
     }
@@ -126,11 +155,21 @@ public class DailyRunner {
     }
 
     public synchronized ProgramActionResult pauseProgram(int programId, TgUser user) {
-        return challengeAdmins.pauseProgram(programId, user);
+        ProgramActionResult result = challengeAdmins.pauseProgram(programId, user);
+        if (result == ProgramActionResult.SUCCESS) {
+            reviews.closePreviews(dayExerciseRepository.findReviewMessages(programId, null));
+        }
+        return result;
     }
 
     public synchronized ProgramActionResult deleteProgram(int programId, TgUser user) {
-        return challengeAdmins.deleteProgram(programId, user);
+        // Удаление программы каскадно удалит номера карточек. Снимаем кнопки только при успешном удалении.
+        List<ReviewMessage> previews = dayExerciseRepository.findReviewMessages(programId, null);
+        ProgramActionResult result = challengeAdmins.deleteProgram(programId, user);
+        if (result == ProgramActionResult.SUCCESS) {
+            reviews.closePreviews(previews);
+        }
+        return result;
     }
 
     public boolean sendCurrentPublishedDayToUser(Integer programId, TgUser user, Locale locale) {
@@ -183,43 +222,10 @@ public class DailyRunner {
             log.warn("Catalog cannot supply the required daily exercises for programId={}, dayId={}", day.getProgram().getId(), day.getId());
             return;
         }
-        for (TgUser admin : programAdmins.findAdministrators(day.getProgram().getId())) {
-            try {
-                sendPendingPreviews(day, exercises, admin);
-            } catch (RuntimeException e) {
-                log.warn("Assignment preview delivery failed for day {}", day.getId());
-            }
-        }
+        reviews.sendPreviews(day, exercises);
         boolean approved = exercises.stream().allMatch(entry -> entry.isReviewApproved() && Boolean.TRUE.equals(entry.getExercise().getEnabled()));
         if (due && choice.approved() && approved) {
             publish(day, exercises);
-        }
-    }
-
-    private void sendPendingPreviews(ProgramDay day, List<DayExercise> exercises, TgUser admin) {
-        List<DayExercise> pending = exercises.stream()
-                .filter(entry -> !dayExerciseRepository.previewDelivered(entry.getId(), admin.getId(), entry.getReviewRevision()))
-                .toList();
-        if (pending.isEmpty()) {
-            return;
-        }
-        Locale locale = botMessages.resolveLocale(admin, null);
-        Program program = day.getProgram();
-        String chatTitle = program.getChat().getTitle();
-        String challenge = chatTitle == null ? "#" + program.getId() : BotMessages.escapeHtml(chatTitle) + " · #" + program.getId();
-        messageSender.sendText(admin.getTgId(), botMessages.text(locale, "challenge.review.header", day.getDayIndex(), day.getDate(), challenge));
-        Map<Integer, PersonalExercise> previews = exerciseFeedbackService.preview(exercises, admin);
-        for (DayExercise entry : pending) {
-            boolean delivered = personalExerciseSender.sendPreview(
-                    entry.getExercise(),
-                    previews.get(entry.getId()),
-                    admin,
-                    locale,
-                    reviewKeyboard.actions(locale, entry.getId(), entry.getReviewRevision())
-            );
-            if (delivered) {
-                dayExerciseRepository.recordPreviewDelivery(entry.getId(), admin.getId(), entry.getReviewRevision());
-            }
         }
     }
 
@@ -242,6 +248,9 @@ public class DailyRunner {
             programDayRepository.save(day);
             programRepository.activateIfScheduled(program.getId());
         });
+        if (day.isReviewRequired()) {
+            reviews.closePreviews(dayExerciseRepository.findReviewMessages(program.getId(), day.getId()));
+        }
         for (TgUser user : programParticipantRepository.findActiveUsers(program.getId())) {
             Locale locale = botMessages.resolveLocale(user, null);
             try {

@@ -68,20 +68,71 @@
         WHERE <include refid="reviewableAssignment"/> AND review_approved = 0
     </update>
 
-    <select id="previewDelivered" resultType="boolean">
-        SELECT EXISTS (
-            SELECT 1 FROM day_exercise_preview
-            WHERE day_exercise_id = #{dayExerciseId} AND user_id = #{userId} AND review_revision = #{revision}
+    <!-- Для каждого ожидающего проверки места учитываем основное движение и все варианты замены.
+         UNION обрывает циклические ссылки. Порядок значений стабилен даже после переимпорта типов. -->
+    <select id="findReviewSources" resultType="su.msk.nlx2.challengebot.model.ReviewSource">
+        WITH RECURSIVE sources(assignment_id, exercise_id) AS (
+            SELECT a.id, a.exercise_id
+            FROM day_exercise a JOIN program_day d ON d.id = a.program_day_id
+            WHERE d.review_required = 1 AND d.status = 'planned'
+            UNION
+            SELECT s.assignment_id, alt.id
+            FROM sources s JOIN exercise base ON base.id = s.exercise_id
+            JOIN exercise alt ON alt.id = base.alternative_exercise_id
+                OR (trim(base.selection_group) = '1' AND alt.selection_group = 'feedback_pull_up')
+                OR (trim(base.selection_group) = '2' AND alt.selection_group = 'feedback_push_up')
         )
+        SELECT a.id AS day_exercise_id, a.program_day_id, a.review_revision AS revision,
+               json_group_array(json_array(
+                   e.id, e.name, e.comment, e.difficulty, e.enabled, e.selection_group, t.type_name,
+                   e.base_reps, e.is_static_reps, e.static_reps, e.reps_unit, e.variant_reps_percent,
+                   e.video_path, e.file_id, e.alternative_exercise_id,
+                   EXISTS (SELECT 1 FROM day_exercise other
+                           WHERE other.program_day_id = a.program_day_id AND other.id != a.id AND other.exercise_id = e.id)
+               ) ORDER BY e.id, t.type_name) AS content
+        FROM sources s JOIN day_exercise a ON a.id = s.assignment_id
+        JOIN exercise e ON e.id = s.exercise_id LEFT JOIN exercise_type_link t ON t.exercise_id = e.id
+        GROUP BY a.id
+    </select>
+
+    <update id="renewReview">
+        UPDATE day_exercise SET review_revision = review_revision + 1, review_approved = 0
+        WHERE <include refid="reviewableAssignment"/>
+    </update>
+
+    <select id="findPreviews" resultType="su.msk.nlx2.challengebot.model.DayExercisePreview">
+        SELECT p.day_exercise_id, p.message_id, p.review_revision AS revision, p.approved, p.video
+        FROM day_exercise_preview p JOIN day_exercise a ON a.id = p.day_exercise_id
+        WHERE a.program_day_id = #{dayId} AND p.user_id = #{userId} AND p.message_id IS NOT NULL
     </select>
 
     <insert id="recordPreviewDelivery">
-        INSERT INTO day_exercise_preview (day_exercise_id, user_id, review_revision)
-        SELECT id, #{userId}, review_revision
-        FROM day_exercise
-        WHERE id = #{dayExerciseId} AND review_revision = #{revision}
-        ON CONFLICT (day_exercise_id, user_id) DO UPDATE SET review_revision = excluded.review_revision
+        INSERT INTO day_exercise_preview (day_exercise_id, user_id, review_revision, message_id, approved, video)
+        SELECT id, #{userId}, review_revision, #{preview.messageId}, review_approved, #{preview.video}
+        FROM day_exercise WHERE id = #{preview.dayExerciseId}
+            AND review_revision = #{preview.revision} AND review_approved = #{preview.approved}
+        ON CONFLICT (day_exercise_id, user_id) DO UPDATE SET
+            review_revision = excluded.review_revision, message_id = excluded.message_id,
+            approved = excluded.approved, video = excluded.video
     </insert>
+
+    <select id="findReviewMessages" resultType="su.msk.nlx2.challengebot.model.bot.ReviewMessage">
+        WITH days AS (
+            SELECT id FROM program_day WHERE program_id = #{programId} AND review_required = 1
+            <choose>
+                <when test="dayId != null">AND id = #{dayId}</when>
+                <otherwise>AND status = 'planned'</otherwise>
+            </choose>
+        )
+        SELECT u.tg_id AS chat_id, v.message_id, a.id AS assignment_id
+        FROM days d JOIN day_exercise a ON a.program_day_id = d.id
+        JOIN day_exercise_preview v ON v.day_exercise_id = a.id JOIN tg_user u ON u.id = v.user_id
+        WHERE v.message_id IS NOT NULL
+        UNION ALL
+        SELECT u.tg_id, v.message_id, NULL
+        FROM days d JOIN program_day_saying_preview v ON v.program_day_id = d.id JOIN tg_user u ON u.id = v.user_id
+        WHERE v.approved = 0
+    </select>
 
     <insert id="insert" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
         <!-- Колонка reps обязательна в прежней схеме. Личная нагрузка рассчитывается при отправке. -->

@@ -7,6 +7,7 @@ import com.pengrad.telegrambot.model.request.InputMediaVideo;
 import com.pengrad.telegrambot.model.request.Keyboard;
 import com.pengrad.telegrambot.model.request.ParseMode;
 import com.pengrad.telegrambot.request.DeleteMessage;
+import com.pengrad.telegrambot.request.EditMessageCaption;
 import com.pengrad.telegrambot.request.EditMessageReplyMarkup;
 import com.pengrad.telegrambot.request.EditMessageText;
 import com.pengrad.telegrambot.request.GetFile;
@@ -236,7 +237,16 @@ public class MessageSender {
     }
 
     public boolean clearInlineKeyboard(long chatId, int messageId) {
-        EditMessageReplyMarkup request = new EditMessageReplyMarkup(chatId, messageId).replyMarkup(new InlineKeyboardMarkup());
+        return editKeyboard(chatId, messageId, new InlineKeyboardMarkup());
+    }
+
+    public boolean editKeyboard(long chatId, int messageId, InlineKeyboardMarkup keyboard) {
+        EditMessageReplyMarkup request = new EditMessageReplyMarkup(chatId, messageId).replyMarkup(keyboard);
+        return isEditApplied(bot.execute(request));
+    }
+
+    public boolean editCaption(long chatId, int messageId, String html, InlineKeyboardMarkup keyboard) {
+        EditMessageCaption request = new EditMessageCaption(chatId, messageId).caption(html).parseMode(ParseMode.HTML).replyMarkup(keyboard);
         return isEditApplied(bot.execute(request));
     }
 

@@ -23,7 +23,6 @@ import su.msk.nlx2.challengebot.service.BotMessages;
 import su.msk.nlx2.challengebot.service.DaySayingService;
 import su.msk.nlx2.challengebot.service.ExerciseFeedbackService;
 import su.msk.nlx2.challengebot.service.bot.keyboard.ChallengeKeyboardFactory;
-import su.msk.nlx2.challengebot.service.bot.keyboard.ExerciseFeedbackKeyboard;
 
 @Service
 @Slf4j
@@ -39,7 +38,7 @@ public class DailyAssignmentSender {
     private final BotMessages messages;
     private final MessageSender sender;
     private final ChallengeKeyboardFactory keyboards;
-    private final ExerciseFeedbackKeyboard ratings;
+    private final PersonalDayCards cards;
     private final ExerciseRepository catalog;
     private final ProgramDayMessageRepository groupMessages;
 
@@ -62,7 +61,8 @@ public class DailyAssignmentSender {
             sections.add(messages.text(locale, "challenge.daily.group.join_hint"));
         }
         InlineKeyboardMarkup join = keyboards.joinChallengeKeyboard(locale, day.getProgram().getId());
-        sendSummary(chatId, sections, join, day);
+        String lastPart = sendLeadingSections(chatId, sections, day);
+        saveGroupMessage(day, sender.sendTextWithResult(chatId, lastPart, join));
     }
 
     public void sendPersonalDay(ProgramDay day, List<DayExercise> assignments, TgUser user, Locale locale) {
@@ -75,7 +75,6 @@ public class DailyAssignmentSender {
         List<AlbumVideo> videos = new ArrayList<>();
         List<String> sections = new ArrayList<>();
         sections.add(header);
-        InlineKeyboardMarkup actions = keyboards.completeDayKeyboard(locale, day.getId());
         for (DayExercise assignment : assignments) {
             PersonalExercise issued = feedback.issue(assignment, user);
             if (issued == null) {
@@ -85,9 +84,6 @@ public class DailyAssignmentSender {
             String caption = personal.caption(issued, locale);
             sections.add(caption);
             videos.add(new AlbumVideo(issued.exercise(), visibleLength(caption) <= CAPTION_LIMIT ? caption : title(issued.exercise())));
-            if (feedback.isPending(assignment.getId(), issued.exercise().getId(), user)) {
-                actions.addRow(ratings.rateButton(locale, assignment.getId(), issued.exercise()));
-            }
         }
         try {
             sendVideos(chatId, videos, null);
@@ -95,7 +91,7 @@ public class DailyAssignmentSender {
             // Участник всё равно получит полное текстовое задание и сможет оценить упражнения.
             log.warn("Personal album delivery failed for day {}", day.getId());
         }
-        sendSummary(chatId, sections, actions, null);
+        cards.send(day, user, locale, sendLeadingSections(chatId, sections, null));
     }
 
     private String header(ProgramDay day, Locale locale, String key) {
@@ -116,7 +112,7 @@ public class DailyAssignmentSender {
         }
     }
 
-    private void sendSummary(long chatId, List<String> sections, InlineKeyboardMarkup actions, ProgramDay groupDay) {
+    private String sendLeadingSections(long chatId, List<String> sections, ProgramDay groupDay) {
         // При длинных описаниях переносим целые упражнения, чтобы не разрывать разметку и HTML-сущности.
         StringBuilder text = new StringBuilder();
         int length = 0;
@@ -138,14 +134,10 @@ public class DailyAssignmentSender {
             text.append(section);
             length += sectionLength;
         }
-        if (groupDay != null) {
-            saveGroupMessage(groupDay, sender.sendTextWithResult(chatId, text.toString(), actions));
-        } else {
-            sender.sendText(chatId, text.toString(), actions);
-        }
+        return text.toString();
     }
 
-    private int visibleLength(String html) {
+    static int visibleLength(String html) {
         return html.replace("<b>", "").replace("</b>", "").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&").length();
     }
 

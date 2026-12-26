@@ -63,9 +63,9 @@
           )
     </update>
 
-    <update id="approveForReview">
+    <update id="approveDay">
         UPDATE day_exercise SET review_approved = 1
-        WHERE <include refid="reviewableAssignment"/> AND review_approved = 0
+        WHERE program_day_id = #{dayId} AND review_approved = 0
     </update>
 
     <!-- Для каждого ожидающего проверки места учитываем основное движение и все варианты замены.
@@ -100,22 +100,6 @@
         WHERE <include refid="reviewableAssignment"/>
     </update>
 
-    <select id="findPreviews" resultType="su.msk.nlx2.challengebot.model.DayExercisePreview">
-        SELECT p.day_exercise_id, p.message_id, p.review_revision AS revision, p.approved, p.video
-        FROM day_exercise_preview p JOIN day_exercise a ON a.id = p.day_exercise_id
-        WHERE a.program_day_id = #{dayId} AND p.user_id = #{userId} AND p.message_id IS NOT NULL
-    </select>
-
-    <insert id="recordPreviewDelivery">
-        INSERT INTO day_exercise_preview (day_exercise_id, user_id, review_revision, message_id, approved, video)
-        SELECT id, #{userId}, review_revision, #{preview.messageId}, review_approved, #{preview.video}
-        FROM day_exercise WHERE id = #{preview.dayExerciseId}
-            AND review_revision = #{preview.revision} AND review_approved = #{preview.approved}
-        ON CONFLICT (day_exercise_id, user_id) DO UPDATE SET
-            review_revision = excluded.review_revision, message_id = excluded.message_id,
-            approved = excluded.approved, video = excluded.video
-    </insert>
-
     <select id="findReviewMessages" resultType="su.msk.nlx2.challengebot.model.bot.ReviewMessage">
         WITH days AS (
             SELECT id FROM program_day WHERE program_id = #{programId} AND review_required = 1
@@ -124,14 +108,21 @@
                 <otherwise>AND status = 'planned'</otherwise>
             </choose>
         )
-        SELECT u.tg_id AS chat_id, v.message_id, a.id AS assignment_id
+        SELECT u.tg_id AS chat_id, v.message_id
+        FROM days d JOIN workout_preview v ON v.program_day_id = d.id JOIN tg_user u ON u.id = v.user_id
+        UNION ALL
+        SELECT u.tg_id, v.message_id
+        FROM days d JOIN program_day_saying_preview v ON v.program_day_id = d.id JOIN tg_user u ON u.id = v.user_id
+        WHERE v.approved = 0 AND NOT EXISTS (
+            SELECT 1 FROM workout_preview wp WHERE wp.program_day_id = d.id AND wp.user_id = v.user_id
+        )
+        UNION ALL
+        SELECT u.tg_id, v.message_id
         FROM days d JOIN day_exercise a ON a.program_day_id = d.id
         JOIN day_exercise_preview v ON v.day_exercise_id = a.id JOIN tg_user u ON u.id = v.user_id
-        WHERE v.message_id IS NOT NULL
-        UNION ALL
-        SELECT u.tg_id, v.message_id, NULL
-        FROM days d JOIN program_day_saying_preview v ON v.program_day_id = d.id JOIN tg_user u ON u.id = v.user_id
-        WHERE v.approved = 0
+        WHERE v.message_id IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM workout_preview wp WHERE wp.program_day_id = d.id AND wp.user_id = v.user_id
+        )
     </select>
 
     <insert id="insert" useGeneratedKeys="true" keyProperty="id" keyColumn="id">

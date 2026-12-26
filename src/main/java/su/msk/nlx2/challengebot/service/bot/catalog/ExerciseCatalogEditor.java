@@ -22,6 +22,7 @@ import su.msk.nlx2.challengebot.model.message.ReviewEdit;
 import su.msk.nlx2.challengebot.model.type.ConversationStep;
 import su.msk.nlx2.challengebot.model.type.ExerciseEditField;
 import su.msk.nlx2.challengebot.model.type.ExerciseGroupOption;
+import su.msk.nlx2.challengebot.model.type.ProgramActionResult;
 import su.msk.nlx2.challengebot.model.type.RepsUnit;
 import su.msk.nlx2.challengebot.repository.ExerciseRepository;
 import su.msk.nlx2.challengebot.repository.ExerciseTypeRepository;
@@ -32,7 +33,6 @@ import su.msk.nlx2.challengebot.service.ExerciseAlternativeService;
 import su.msk.nlx2.challengebot.service.bot.ExerciseDescription;
 import su.msk.nlx2.challengebot.service.bot.MessageSender;
 import su.msk.nlx2.challengebot.service.bot.conversation.ConversationService;
-import su.msk.nlx2.challengebot.service.bot.keyboard.ChallengeReviewKeyboard;
 import su.msk.nlx2.challengebot.service.bot.keyboard.ExerciseEditorKeyboard;
 import su.msk.nlx2.challengebot.service.bot.message.MessageHandlerContext;
 
@@ -51,29 +51,16 @@ public class ExerciseCatalogEditor {
     private final CatalogScreen screen;
     private final ChallengeReviewService reviews;
     private final DailyRunner dailyRunner;
-    private final ChallengeReviewKeyboard reviewKeyboard;
 
     public void openForReview(TgUser user, DayExercise assignment, int messageId) {
+        if (!user.isAdmin() || user.getId() == null) {
+            return;
+        }
         long chatId = user.getTgId();
         close(chatId);
-        ReviewEdit edit = new ReviewEdit(assignment.getId(), assignment.getReviewRevision(), user.getId(), messageId, user.getLocale());
+        screen.rememberSearch(chatId);
+        ReviewEdit edit = new ReviewEdit(assignment.getId(), assignment.getReviewRevision(), user.getId(), messageId);
         showEditor(chatId, user.getLocale(), assignment.getExercise().getId(), null, null, null, edit);
-        if (screen.hasEditor(chatId)) {
-            sender.editKeyboard(chatId, messageId, reviewKeyboard.editing(edit.locale(), edit.assignmentId(), edit.revision()));
-        } else {
-            clearSession(chatId);
-            sender.sendText(chatId, messages.text(edit.locale(), "editor.prompt_failed"));
-        }
-    }
-
-    public boolean closeReview(long chatId, int assignmentId, int messageId) {
-        ConversationSession session = currentSession(chatId);
-        ReviewEdit edit = session == null ? null : session.getReviewEdit();
-        if (edit == null || edit.assignmentId() != assignmentId || edit.messageId() != messageId) {
-            return false;
-        }
-        close(chatId);
-        return true;
     }
 
     public boolean acceptsAction(long chatId, String data) {
@@ -112,6 +99,17 @@ public class ExerciseCatalogEditor {
             return;
         }
         String action = parts[2];
+        ReviewEdit review = session.getReviewEdit();
+        if (review != null) {
+            DayExercise current = reviews.currentEdit(review).orElse(null);
+            if (current == null || !Objects.equals(user.getId(), review.administratorId())) {
+                closeUnavailableReview(chatId, locale);
+                return;
+            }
+            if (state.field() == null && handleReviewAction(user, session, current, action)) {
+                return;
+            }
+        }
         if (state.field() == null) {
             if (action.equals("card")) {
                 close(chatId);
@@ -140,6 +138,38 @@ public class ExerciseCatalogEditor {
         }
     }
 
+    private boolean handleReviewAction(TgUser user, ConversationSession session, DayExercise assignment, String action) {
+        long chatId = user.getTgId();
+        Locale locale = user.getLocale();
+        ReviewEdit review = session.getReviewEdit();
+        Exercise exercise = session.getExerciseEdit().exercise();
+        if (action.equals("cancel")) {
+            showMenu(chatId, locale, exercise.getId(), null, null);
+            return true;
+        }
+        if (action.equals("replace") || action.startsWith("page-")) {
+            int page = action.equals("replace") ? 0 : parseInteger(action.substring("page-".length()), 0);
+            List<Exercise> options = reviews.replacementOptions(review.assignmentId(), review.revision(), user);
+            // Каждой странице выдаём новый токен, чтобы запоздалый выбор с другой страницы не менял задание.
+            ExerciseEditState state = new ExerciseEditState(token(), exercise, null, null, List.of(), 0, null);
+            session.setExerciseEdit(state);
+            String key = options.isEmpty() ? "challenge.review.no_replacements" : "challenge.review.choose_replacement";
+            screen.showEditor(chatId, state, messages.text(locale, key), keyboards.replacementOptions(locale, state, options, page));
+            return true;
+        }
+        if (!action.startsWith("choose-")) {
+            return false;
+        }
+        int exerciseId = parseInteger(action.substring("choose-".length()), -1);
+        if (exerciseId > 0 && dailyRunner.replaceReview(review.assignmentId(), review.revision(), exerciseId, user) == ProgramActionResult.SUCCESS) {
+            close(chatId);
+            dailyRunner.refreshExercisePreviews(assignment.getProgramDay().getId());
+        } else {
+            showMenu(chatId, locale, exercise.getId(), null, "changed");
+        }
+        return true;
+    }
+
     public void handleInput(MessageHandlerContext context) {
         if (context.privateChatId() != context.tgUserId()) {
             return;
@@ -157,6 +187,10 @@ public class ExerciseCatalogEditor {
         if (state == null || state.promptMessageId() == null) {
             return;
         }
+        if (session.getReviewEdit() != null && reviews.currentEdit(session.getReviewEdit()).isEmpty()) {
+            closeUnavailableReview(chatId, context.locale());
+            return;
+        }
         Message reply = context.message().replyToMessage();
         if (reply == null || !state.promptMessageId().equals(reply.messageId())) {
             renderField(chatId, context.locale(), state, "reply");
@@ -167,13 +201,13 @@ public class ExerciseCatalogEditor {
             Exercise exercise = state.exercise();
             int amount = Boolean.TRUE.equals(exercise.getStaticReps()) ? exercise.getStaticRepsValue() : exercise.getDynamicBaseReps();
             if (!ExerciseDescription.isValid(text, Math.max(1, amount))) {
-                renderField(chatId, context.locale(), state, "invalid.comment_formula");
+                rejectValue(context, session, state, "invalid.comment_formula");
                 return;
             }
         }
         Integer updated = save(session, () -> applyInput(context, state));
         if (updated == null) {
-            renderField(chatId, context.locale(), state, "invalid." + state.field().key());
+            rejectValue(context, session, state, "invalid." + state.field().key());
             return;
         }
         finish(chatId, context.locale(), state, updated);
@@ -182,25 +216,21 @@ public class ExerciseCatalogEditor {
         }
     }
 
-    public void close(long chatId) {
-        ConversationSession session = currentSession(chatId);
-        ReviewEdit edit = session == null ? null : session.getReviewEdit();
-        clearSession(chatId);
-        screen.closeEditor(chatId);
-        if (edit != null) {
-            reviews.currentEdit(edit).ifPresentOrElse(
-                    entry -> sender.editKeyboard(chatId, edit.messageId(), reviewKeyboard.actions(edit.locale(), entry)),
-                    () -> sender.clearInlineKeyboard(chatId, edit.messageId())
-            );
+    private void rejectValue(MessageHandlerContext context, ConversationSession session, ExerciseEditState state, String error) {
+        renderField(context.privateChatId(), context.locale(), state, error);
+        // Удаляем только ответ на запрос редактора. Произвольные сообщения вне диалога остаются в чате.
+        if (session.getReviewEdit() != null) {
+            sender.deleteMessage(context.privateChatId(), context.message().messageId());
         }
     }
 
-    private void clearSession(long chatId) {
-        ConversationSession session = currentSession(chatId);
-        if (session != null) {
-            conversations.clear(chatId, ConversationStep.EXERCISE_EDIT);
-            deletePrompt(chatId, session.getExerciseEdit());
-        }
+    public void close(long chatId) {
+        screen.closeEditor(chatId);
+    }
+
+    private void closeUnavailableReview(long chatId, Locale locale) {
+        close(chatId);
+        sender.sendText(chatId, messages.text(locale, "challenge.review.unavailable"));
     }
 
     private void deletePrompt(long chatId, ExerciseEditState state) {
@@ -215,17 +245,20 @@ public class ExerciseCatalogEditor {
 
     private void showMenu(long chatId, Locale locale, int id, CatalogPosition position, String status) {
         ConversationSession session = currentSession(chatId);
-        showEditor(chatId, locale, id, position, null, status, session == null ? null : session.getReviewEdit());
+        if (session != null) {
+            showEditor(chatId, locale, id, position, null, status, session.getReviewEdit());
+        }
     }
 
     private void showEditor(long chatId, Locale locale, int id, CatalogPosition position, ExerciseEditField field, String status, ReviewEdit review) {
-        clearSession(chatId);
-        Exercise exercise = exercises.findById(id).orElse(null);
+        screen.clearEditorInput(chatId);
+        Exercise exercise = review == null ? exercises.findById(id).orElse(null)
+                : reviews.currentEdit(review).map(DayExercise::getExercise).filter(current -> current.getId().equals(id)).orElse(null);
         if (exercise == null) {
             if (review == null) {
-                screen.showEditor(chatId, messages.text(locale, "editor.missing"), keyboards.backToList(locale, position));
+                screen.showEditor(chatId, null, messages.text(locale, "editor.missing"), keyboards.backToList(locale, position));
             } else {
-                sender.sendText(chatId, messages.text(locale, "challenge.review.unavailable"));
+                closeUnavailableReview(chatId, locale);
             }
             return;
         }
@@ -237,12 +270,20 @@ public class ExerciseCatalogEditor {
             renderField(chatId, locale, state, status);
             return;
         }
+        if (review != null) {
+            String note = messages.text(locale, "challenge.review.edit_scope");
+            if (status != null) {
+                note += "\n\n" + messages.text(locale, "editor." + status);
+            }
+            browser.showReviewCard(chatId, locale, state, note, keyboards.menu(locale, state, true));
+            if (!screen.hasEditor(chatId) && reviews.currentEdit(review).isPresent()) {
+                sender.sendText(chatId, messages.text(locale, "editor.card_failed"));
+            }
+            return;
+        }
         String name = displayValue(locale, exercise.getName(), 200);
         String title = messages.text(locale, "editor.menu", name, Integer.toString(id));
-        if (review != null) {
-            title += "\n\n" + messages.text(locale, "challenge.review.edit_scope");
-        }
-        screen.showEditor(chatId, withStatus(locale, title, status), keyboards.menu(locale, state));
+        screen.showEditor(chatId, state, withStatus(locale, title, status), keyboards.menu(locale, state, false));
     }
 
     private void openField(long chatId, Locale locale, ConversationSession session, ExerciseEditState state, String action) {
@@ -266,7 +307,7 @@ public class ExerciseCatalogEditor {
         ExerciseEditState state = new ExerciseEditState(token, exercise, position, field, previous.typeNames(), previous.typePage(), null);
         session.setExerciseEdit(state);
         renderField(chatId, locale, state, null);
-        if (switch (field) {
+        if (currentSession(chatId) != session || switch (field) {
             case MODE, UNIT, ENABLED, DIFFICULTY, GROUP -> true;
             default -> false;
         }) {
@@ -274,10 +315,16 @@ public class ExerciseCatalogEditor {
         }
         String prompt = messages.text(locale, "editor.prompt." + field.key());
         Integer messageId = sender.sendTextWithResult(chatId, prompt, new ForceReply()).messageId();
+        session.setExerciseEdit(new ExerciseEditState(token, exercise, position, field, state.typeNames(), state.typePage(), messageId));
+        if (currentSession(chatId) != session) {
+            if (messageId != null) {
+                sender.deleteMessage(chatId, messageId);
+            }
+            return;
+        }
         if (messageId == null) {
             renderField(chatId, locale, state, "prompt_failed");
         }
-        session.setExerciseEdit(new ExerciseEditState(token, exercise, position, field, state.typeNames(), state.typePage(), messageId));
     }
 
     private void renderField(long chatId, Locale locale, ExerciseEditState state, String status) {
@@ -288,7 +335,7 @@ public class ExerciseCatalogEditor {
             case NEW_TYPE -> keyboards.fieldLabel(locale, field);
             default -> keyboards.fieldLabel(locale, field) + "\n" + messages.text(locale, "editor.current", currentValue(locale, exercise, field));
         };
-        screen.showEditor(chatId, withStatus(locale, title, status), keyboards.field(locale, state));
+        screen.showEditor(chatId, state, withStatus(locale, title, status), keyboards.field(locale, state));
     }
 
     private String currentValue(Locale locale, Exercise exercise, ExerciseEditField field) {
@@ -315,7 +362,7 @@ public class ExerciseCatalogEditor {
                 session.setExerciseEdit(detail);
                 String title = messages.text(locale, "editor.group." + key + ".name");
                 String description = messages.text(locale, "editor.group." + key + ".description");
-                screen.showEditor(chatId, title + "\n\n" + description, keyboards.groupOption(locale, detail, option));
+                screen.showEditor(chatId, detail, title + "\n\n" + description, keyboards.groupOption(locale, detail, option));
                 return;
             }
             if (action.equals("set-" + key) && option.canAssignTo(exercise)) {
@@ -358,7 +405,8 @@ public class ExerciseCatalogEditor {
     ) {
         ExerciseEditState state = new ExerciseEditState(token(), exercise, position, ExerciseEditField.TYPES, names, page, null);
         session.setExerciseEdit(state);
-        screen.showEditor(chatId, withStatus(locale, messages.text(locale, "editor.type.choose"), status), keyboards.types(locale, state));
+        String title = withStatus(locale, messages.text(locale, "editor.type.choose"), status);
+        screen.showEditor(chatId, state, title, keyboards.types(locale, state));
     }
 
     private void handleTypeAction(long chatId, Locale locale, ConversationSession session, ExerciseEditState state, String action) {
@@ -533,14 +581,11 @@ public class ExerciseCatalogEditor {
             close(chatId);
             if (position != null) {
                 browser.refreshCard(chatId, locale, id, position, field == ExerciseEditField.VIDEO);
-            } else if (review != null && reviews.currentEdit(review).isPresent()) {
-                sender.sendText(chatId, messages.text(locale, "challenge.review.unchanged"));
             }
             return;
         }
         if (review != null && reviews.currentEdit(review).isEmpty()) {
-            close(chatId);
-            sender.sendText(chatId, messages.text(locale, "challenge.review.unavailable"));
+            closeUnavailableReview(chatId, locale);
             return;
         }
         Exercise current = exercises.findById(id).orElse(null);

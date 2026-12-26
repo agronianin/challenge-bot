@@ -24,7 +24,10 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.jdbc.Sql;
+import su.msk.nlx2.challengebot.model.Exercise;
 import su.msk.nlx2.challengebot.model.TgUser;
+import su.msk.nlx2.challengebot.model.bot.AlbumVideo;
+import su.msk.nlx2.challengebot.model.bot.SentAlbumVideo;
 import su.msk.nlx2.challengebot.model.bot.SentMessageInfo;
 import su.msk.nlx2.challengebot.model.type.ChallengeJoinStatus;
 import su.msk.nlx2.challengebot.service.ChallengeParticipationService;
@@ -36,10 +39,13 @@ import su.msk.nlx2.challengebot.service.bot.keyboard.UserKeyboardFactory;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -542,62 +548,60 @@ class CatalogTelegramFlowTest {
                 """);
         jdbc.update("INSERT INTO exercise (id, name, base_reps) VALUES (12912, 'Движение дня', 8), (12913, 'Движение на замену', 12)");
         jdbc.update("INSERT INTO day_exercise (id, program_day_id, exercise_id, reps) VALUES (12914, 12911, 12912, 0)");
-        captureExerciseEditor(owner);
-        // Первая карточка уже пришла до обновления бота, и номер её сообщения в старой базе отсутствует.
-        doAnswer(call -> {
-            keyboard = call.getArgument(2);
-            keyboardMessageId = call.getArgument(1);
-            return true;
-        }).when(sender).editKeyboard(eq((long) colleague), anyInt(), any(InlineKeyboardMarkup.class));
-        when(sender.sendVideo(anyLong(), any(), anyString(), anyString(), any(InlineKeyboardMarkup.class)))
-                .thenReturn(
-                        new SentMessageInfo(11, null),
-                        new SentMessageInfo(12, null),
-                        new SentMessageInfo(13, null),
-                        new SentMessageInfo(14, null)
-                );
-        click(owner, "review:12914:0:approve", -12910, "supergroup");
-        click(outsider, "review:12914:0:approve");
+        captureReviewMessages();
+        daily.refreshExercisePreviews(12911);
+        String approve = button("Подтвердить");
+        click(owner, approve, -12910, "supergroup");
+        click(outsider, approve);
+        click(owner, approve, 99, owner, "private");
         assertThat(jdbc.queryForObject("SELECT review_approved FROM day_exercise WHERE id = 12914", Boolean.class)).isFalse();
 
-        click(owner, "review:12914:0:approve");
+        // Кнопка меняет сразу и упражнения, и фразу. После этого остаётся возможность исправить любое место.
+        click(owner, approve);
         assertThat(jdbc.queryForObject("SELECT review_approved FROM day_exercise WHERE id = 12914", Boolean.class)).isTrue();
-        // Пока первый администратор вводит описание, второй меняет само упражнение.
-        when(sender.sendTextWithResult(eq((long) owner), anyString(), any(ForceReply.class)))
-                .thenReturn(new SentMessageInfo(PROMPT_MESSAGE_ID, null));
-        click(owner, "review:12914:0:edit", 11, owner, "private");
+        assertThat(jdbc.queryForObject("SELECT approved FROM program_day_saying WHERE program_day_id = 12911", Boolean.class)).isTrue();
+        assertThat(buttonLabels()).containsExactly("✏️ Изменить №1 · Движение дня");
+        String edit = button("✏️ Изменить №1 · Движение дня");
+
+        // Пока первый администратор вводит описание, второй меняет само упражнение через временную карточку.
+        click(owner, edit);
         String oldCommentButton = button("📝 Описание");
         click(owner, oldCommentButton);
-        click(colleague, "review:12914:0:options", 12, colleague, "private");
-        assertThat(buttonLabels()).contains("← К проверке упражнения");
-        click(colleague, button("← К проверке упражнения"));
-        assertThat(buttonLabels()).containsExactly("✏️ Изменить", "Заменить упражнение");
+        click(colleague, edit, CATALOG_MESSAGE_ID, colleague, "private");
+        click(colleague, button("Заменить упражнение"));
+        click(colleague, button("← К карточке"));
+        assertThat(buttonLabels()).contains("Заменить упражнение", "📝 Описание", "← К сводке дня");
         click(colleague, button("Заменить упражнение"));
         click(colleague, button("Движение на замену"));
-        // Оба администратора получают новую карточку немедленно, а кнопки прежних снимаются.
-        verify(sender).sendVideo(eq((long) owner), any(), contains("Движение на замену"), anyString(), any(InlineKeyboardMarkup.class));
-        verify(sender).clearInlineKeyboard((long) colleague, 12);
+        verify(sender).editText(eq((long) owner), eq(CATALOG_MESSAGE_ID), contains("Движение на замену"), any(InlineKeyboardMarkup.class));
+        verify(sender).editText(eq((long) colleague), eq(CATALOG_MESSAGE_ID), contains("Движение на замену"), any(InlineKeyboardMarkup.class));
         verify(sender).deleteMessage(owner, PROMPT_MESSAGE_ID);
         verify(sender).deleteMessage(owner, EDITOR_MESSAGE_ID);
+        verify(sender).deleteMessage(colleague, EDITOR_MESSAGE_ID);
+        assertThat(buttonLabels()).containsExactly("Подтвердить", "✏️ Изменить №1 · Движение на замену");
+        String approveReplacement = button("Подтвердить");
+
+        // Запоздалые кнопки прежнего редактора и прежней сводки не затрагивают нового решения.
         click(owner, oldCommentButton, EDITOR_MESSAGE_ID, owner, "private");
         verify(sender).sendTextWithResult(eq((long) owner), anyString(), any(ForceReply.class));
         assertThat(jdbc.queryForObject("SELECT exercise_id FROM day_exercise WHERE id = 12914", Integer.class)).isEqualTo(12913);
-        click(owner, "review:12914:0:approve");
+        click(owner, approve, CATALOG_MESSAGE_ID, owner, "private");
+        verify(sender, never()).clearInlineKeyboard(owner, CATALOG_MESSAGE_ID);
         assertThat(jdbc.queryForObject("SELECT review_approved FROM day_exercise WHERE id = 12914", Boolean.class)).isFalse();
-        click(colleague, "review:12914:1:approve", 14, colleague, "private");
+        click(colleague, approveReplacement, CATALOG_MESSAGE_ID, colleague, "private");
         assertThat(jdbc.queryForObject("SELECT review_approved FROM day_exercise WHERE id = 12914", Boolean.class)).isTrue();
         assertThat(buttonLabels()).doesNotContain("Подтвердить");
     }
 
-    // Изменение процента из уже одобренной карточки снимает подтверждение именно с планового задания.
-    // Администраторы видят новые количества по своим максимумам, а повтор старой кнопки не утверждает правку.
+    // Коэффициент и шаблон видны только в открытой для правки карточке. После сохранения все три упражнения
+    // остаются в одном сообщении, а подпись первого видео и сводка пересчитываются отдельно для каждого администратора.
     @Test
     @Sql(statements = {
-            "DELETE FROM day_exercise WHERE id IN (14105, 14106)",
+            "DELETE FROM day_exercise WHERE id IN (14105, 14106, 14110, 14111)",
             "DELETE FROM program_day WHERE id IN (14103, 14104)",
             "DELETE FROM program WHERE id = 14100",
             "DELETE FROM chat WHERE tg_chat_id = -14100",
-            "DELETE FROM exercise WHERE id = 14107",
+            "DELETE FROM exercise WHERE id IN (14107, 14108, 14109)",
             "DELETE FROM tg_user WHERE id IN (14101, 14102)"
     }, executionPhase = Sql.ExecutionPhase.AFTER_TEST_METHOD)
     void editsApprovedExerciseFromPreviewAndRefreshesBothAdministrators() {
@@ -617,70 +621,106 @@ class CatalogTelegramFlowTest {
                 INSERT INTO program_day (id, program_id, day_index, date, status, review_required) VALUES
                     (14103, 14100, 1, '2099-01-01', 'published', 1), (14104, 14100, 2, '2099-01-02', 'planned', 1)
                 """);
-        jdbc.update("INSERT INTO exercise (id, name, selection_group, base_reps, comment) VALUES (14107, 'Хват <А>', '1', 5, 'Сделай # раз')");
         jdbc.update("""
-                INSERT INTO day_exercise (id, program_day_id, exercise_id, reps, review_approved)
-                VALUES (14105, 14103, 14107, 0, 1), (14106, 14104, 14107, 0, 1)
+                INSERT INTO exercise (id, name, selection_group, base_reps, comment, file_id) VALUES
+                    (14107, 'Хват <А>', '1', 5, 'Сделай # раз', 'fixture-1'),
+                    (14108, 'Шаг', NULL, 8, 'Всего [2*#] шагов', 'fixture-2'), (14109, 'Баланс', NULL, 3, NULL, NULL)
                 """);
-        jdbc.update("INSERT INTO day_exercise_preview (day_exercise_id, user_id, review_revision) VALUES (14106, 14101, 0)");
-        captureExerciseEditor(owner);
-        when(sender.sendTextWithResult(eq((long) owner), anyString(), any(ForceReply.class)))
-                .thenReturn(new SentMessageInfo(PROMPT_MESSAGE_ID, null));
-        when(sender.sendVideo(eq((long) owner), any(), anyString(), anyString(), any(InlineKeyboardMarkup.class)))
-                .thenReturn(new SentMessageInfo(31, "clip"), new SentMessageInfo(41, "clip"));
-        when(sender.sendVideo(eq((long) colleague), any(), anyString(), anyString(), any(InlineKeyboardMarkup.class)))
-                .thenReturn(new SentMessageInfo(32, null), new SentMessageInfo(42, null));
-        when(sender.editCaption(anyLong(), anyInt(), anyString(), any(InlineKeyboardMarkup.class))).thenReturn(true);
-
-        // Номер старой доставки неизвестен. Первая проверка восстанавливает карточку с действующим решением, вторая её не дублирует.
+        jdbc.update("""
+                INSERT INTO day_exercise (id, program_day_id, exercise_id, reps, review_approved) VALUES
+                    (14105, 14103, 14107, 0, 1), (14106, 14104, 14107, 0, 1), (14110, 14104, 14108, 0, 1), (14111, 14104, 14109, 0, 1)
+                """);
+        // Старая версия уже отправила раздельные карточки. Решения по упражнениям переносим без повторного сброса.
+        jdbc.update("INSERT INTO day_exercise_preview (day_exercise_id, user_id, review_revision, message_id) VALUES (14106, 14101, 0, 71)");
+        captureReviewMessages();
+        // Первая попытка убрать сообщение V8 не удалась. Повторяем только очистку, сводку при этом не дублируем.
+        when(sender.deleteMessage(owner, 71)).thenReturn(false, true);
+        when(sender.sendVideo(eq((long) owner), any(), anyString(), anyString())).thenAnswer(call -> {
+            Exercise selected = call.getArgument(1);
+            return new SentMessageInfo(VIDEO_MESSAGE_ID, selected.getFileId());
+        });
+        when(sender.sendAlbum(anyLong(), anyList())).thenAnswer(call -> {
+            List<AlbumVideo> videos = call.getArgument(1);
+            return List.of(
+                    new SentAlbumVideo(videos.get(0).exercise(), new SentMessageInfo(51, "fixture-1")),
+                    new SentAlbumVideo(videos.get(1).exercise(), new SentMessageInfo(52, "fixture-2"))
+            );
+        });
+        when(sender.editCaption(anyLong(), anyInt(), anyString(), isNull())).thenReturn(true);
         daily.refreshExercisePreviews(14104);
         daily.refreshExercisePreviews(14104);
-        ArgumentCaptor<InlineKeyboardMarkup> actions = ArgumentCaptor.forClass(InlineKeyboardMarkup.class);
-        verify(sender).sendVideo(eq((long) owner), any(), contains("Сделай 30 раз"), contains("Упражнение подтверждено"), actions.capture());
-        keyboard = actions.getValue();
-        assertThat(buttonLabels()).containsExactly("✏️ Изменить", "Заменить упражнение");
-        String edit = button("✏️ Изменить");
-        click(owner, edit, 31, owner, "private");
-        verify(sender).sendTextWithResult(eq((long) owner), contains("общем каталоге"), actions.capture());
-        keyboard = actions.getValue();
-        click(owner, button("Коэффициент повторений (%)"), EDITOR_MESSAGE_ID, owner, "private");
+        verify(sender, times(2)).deleteMessage(owner, 71);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM workout_preview_cleanup WHERE program_day_id = 14104", Integer.class)).isZero();
+        verify(sender).sendAlbum(eq((long) owner), anyList());
+        ArgumentCaptor<String> summary = ArgumentCaptor.forClass(String.class);
+        verify(sender).sendTextWithResult(eq((long) owner), summary.capture(), any(InlineKeyboardMarkup.class));
+        assertThat(summary.getValue()).contains("День 2", "Сделай 30 раз", "Всего 16 шагов", "<b>Баланс</b>").doesNotContain("Коэффициент", "100%");
+        assertThat(buttonLabels()).containsExactly(
+                "Подтвердить",
+                "✏️ Изменить №1 · Хват <А>",
+                "✏️ Изменить №2 · Шаг",
+                "✏️ Изменить №3 · Баланс",
+                "🎲 Другая фраза"
+        );
+        String oldApproval = button("Подтвердить");
+        String edit = button("✏️ Изменить №1 · Хват <А>");
+        String secondEdit = button("✏️ Изменить №2 · Шаг");
+        click(owner, secondEdit);
+        verify(sender).sendTextWithResult(eq((long) owner), contains("Всего [2*#] шагов"), any(InlineKeyboardMarkup.class));
+        click(owner, button("← К сводке дня"));
+        click(owner, edit, CATALOG_MESSAGE_ID, owner, "private");
+        verify(sender).sendTextWithResult(
+                eq((long) owner),
+                argThat(body -> body.contains("📄 Хват &lt;А&gt;") && body.contains("Сделай # раз") && body.contains("Коэффициент повторений: 100%")),
+                any(InlineKeyboardMarkup.class)
+        );
+        click(owner, button("Коэффициент повторений (%)"));
+        // Ошибочный ответ убирается вместе с остальным вводом, а запрос остаётся доступным для исправления.
+        message(owner, 86, "0", PROMPT_MESSAGE_ID);
+        verify(sender).deleteMessage(owner, 86);
+        verify(sender, never()).deleteMessage(owner, PROMPT_MESSAGE_ID);
         message(owner, "60", PROMPT_MESSAGE_ID);
 
-        // Проверяем и текст отправки, и сохранённые версии. Кнопки удаляются со старых видео и текстовых сообщений.
-        verify(sender).sendVideo(eq((long) owner), any(), contains("Хват &lt;А&gt;</b>\nСделай 18 раз"), contains("60%"), actions.capture());
-        verify(sender).sendVideo(eq((long) colleague), any(), contains("Сделай 9 раз"), contains("60%"), any(InlineKeyboardMarkup.class));
-        verify(sender).clearInlineKeyboard((long) owner, 31);
-        verify(sender).clearInlineKeyboard((long) colleague, 32);
+        // Изменяем существующие сообщения. Удаляем редактор, его отдельное видео, запрос и ответ, сохраняя исходный альбом.
+        verify(sender).editText(eq((long) owner), eq(CATALOG_MESSAGE_ID), summary.capture(), any(InlineKeyboardMarkup.class));
+        assertThat(summary.getValue()).contains("Сделай 18 раз", "Всего 16 шагов", "<b>Баланс</b>").doesNotContain("Коэффициент", "60%");
+        verify(sender).editText(eq((long) colleague), eq(CATALOG_MESSAGE_ID), contains("Сделай 9 раз"), any(InlineKeyboardMarkup.class));
+        verify(sender).editCaption(eq((long) owner), eq(51), eq("<b>Хват &lt;А&gt;</b>\nСделай 18 раз"), isNull());
+        verify(sender).editCaption(eq((long) colleague), eq(51), contains("Сделай 9 раз"), isNull());
+        verify(sender, times(2)).deleteMessage(owner, EDITOR_MESSAGE_ID);
+        verify(sender, times(2)).deleteMessage(owner, VIDEO_MESSAGE_ID);
+        verify(sender).deleteMessage(owner, PROMPT_MESSAGE_ID);
+        verify(sender).deleteMessage(owner, 1);
+        verify(sender, never()).deleteMessage(owner, CATALOG_MESSAGE_ID);
+        verify(sender, never()).deleteMessage(owner, 51);
         assertThat(jdbc.queryForList("SELECT review_revision FROM day_exercise WHERE exercise_id = 14107 ORDER BY id", Integer.class))
                 .containsExactly(0, 1);
         assertThat(jdbc.queryForList("SELECT review_approved FROM day_exercise WHERE exercise_id = 14107 ORDER BY id", Integer.class))
                 .containsExactly(1, 0);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM exercise_preference WHERE exercise_id = 14107", Integer.class)).isZero();
-        click(owner, "review:14106:0:approve", 31, owner, "private");
+        click(owner, oldApproval);
         assertThat(jdbc.queryForObject("SELECT review_approved FROM day_exercise WHERE id = 14106", Boolean.class)).isFalse();
-        keyboard = actions.getValue();
-        click(owner, button("Подтвердить"), 41, owner, "private");
-        verify(sender).editCaption(eq((long) owner), eq(41), contains("Упражнение подтверждено"), actions.capture());
-        verify(sender).editText(eq((long) colleague), eq(42), contains("Упражнение подтверждено"), any(InlineKeyboardMarkup.class));
-        keyboard = actions.getValue();
+        click(owner, button("Подтвердить"));
         assertThat(buttonLabels()).doesNotContain("Подтвердить");
+        String currentEdit = button("✏️ Изменить №1 · Хват <А>");
 
-        // Повторный ввод уже сохранённого процента закрывает редактор, сохраняя решение и номер версии.
-        click(owner, button("✏️ Изменить"), 41, owner, "private");
+        // Повторный ввод того же процента сохраняет принятое решение. Перевыбор карточки и отмена убирают только временные сообщения.
+        click(owner, currentEdit);
         click(owner, button("Коэффициент повторений (%)"));
         message(owner, "60", PROMPT_MESSAGE_ID);
-        verify(sender).sendText(eq((long) owner), contains("уже было указано"));
         assertThat(jdbc.queryForObject("SELECT review_revision FROM day_exercise WHERE id = 14106", Integer.class)).isOne();
-        assertThat(jdbc.queryForObject("SELECT review_approved FROM day_exercise WHERE id = 14106", Boolean.class)).isTrue();
+        click(owner, currentEdit, CATALOG_MESSAGE_ID, owner, "private");
+        message(owner, "/cancel");
+        verify(sender, never()).sendText(eq((long) owner), anyString(), any(ReplyKeyboardRemove.class));
 
-        // Пока автор готовил следующую правку, его исключили из администраторов этой программы.
-        click(owner, "review:14106:1:edit", 41, owner, "private");
-        click(owner, button("Коэффициент повторений (%)"), EDITOR_MESSAGE_ID, owner, "private");
+        // Удаление доступа между открытием редактора и вводом значения запрещает сохранение.
+        click(owner, currentEdit, CATALOG_MESSAGE_ID, owner, "private");
+        click(owner, button("Коэффициент повторений (%)"));
         jdbc.update("DELETE FROM program_admin WHERE program_id = 14100 AND user_id = ?", owner);
         message(owner, "85", PROMPT_MESSAGE_ID);
         assertThat(jdbc.queryForObject("SELECT variant_reps_percent FROM exercise WHERE id = 14107", Integer.class)).isEqualTo(60);
         assertThat(jdbc.queryForObject("SELECT review_approved FROM day_exercise WHERE id = 14106", Boolean.class)).isTrue();
-        verify(sender).sendText(eq((long) owner), contains("недоступен для проверки"));
+        verify(sender).sendText(eq((long) owner), contains("недоступна для проверки"));
     }
 
     // В личном сообщении администратор может несколько раз сменить фразу и утвердить последний вариант.
@@ -764,6 +804,17 @@ class CatalogTelegramFlowTest {
             keyboardMessageId = call.getArgument(1);
             return true;
         }).when(sender).editText(anyLong(), anyInt(), anyString(), any(InlineKeyboardMarkup.class));
+    }
+
+    private void captureReviewMessages() {
+        captureInlineKeyboard();
+        // Сводка и карточка существуют одновременно, поэтому для редактора нужен отдельный номер сообщения.
+        doAnswer(call -> {
+            keyboard = call.getArgument(2);
+            keyboardMessageId = EDITOR_MESSAGE_ID;
+            return new SentMessageInfo(EDITOR_MESSAGE_ID, null);
+        }).when(sender).sendTextWithResult(anyLong(), contains("📄 "), any(InlineKeyboardMarkup.class));
+        when(sender.sendTextWithResult(anyLong(), anyString(), any(ForceReply.class))).thenReturn(new SentMessageInfo(PROMPT_MESSAGE_ID, null));
     }
 
     private void captureExerciseEditor(long admin) {

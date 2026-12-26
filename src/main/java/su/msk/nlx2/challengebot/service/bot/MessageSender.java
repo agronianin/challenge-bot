@@ -225,7 +225,9 @@ public class MessageSender {
     }
 
     public boolean deleteMessage(long chatId, int messageId) {
-        return bot.execute(new DeleteMessage(chatId, messageId)).isOk();
+        BaseResponse response = bot.execute(new DeleteMessage(chatId, messageId));
+        return response.isOk() || (response.errorCode() == 400 && response.description() != null
+                && response.description().contains("message to delete not found"));
     }
 
     public boolean editText(long chatId, int messageId, String html, InlineKeyboardMarkup keyboard) {
@@ -246,7 +248,10 @@ public class MessageSender {
     }
 
     public boolean editCaption(long chatId, int messageId, String html, InlineKeyboardMarkup keyboard) {
-        EditMessageCaption request = new EditMessageCaption(chatId, messageId).caption(html).parseMode(ParseMode.HTML).replyMarkup(keyboard);
+        EditMessageCaption request = new EditMessageCaption(chatId, messageId).caption(html).parseMode(ParseMode.HTML);
+        if (keyboard != null) {
+            request.replyMarkup(keyboard);
+        }
         return isEditApplied(bot.execute(request));
     }
 

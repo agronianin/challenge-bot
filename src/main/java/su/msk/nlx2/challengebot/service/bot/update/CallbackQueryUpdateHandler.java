@@ -74,7 +74,7 @@ public class CallbackQueryUpdateHandler {
         boolean ownPrivateChat = privateChatId != null && privateChatId.equals(user.getTgId());
         boolean adminPrivateChat = ownPrivateChat && user.isAdmin();
         boolean catalogAction = data.startsWith(ExerciseCatalogKeyboardFactory.PREFIX) || data.startsWith("xed:");
-        if (ownPrivateChat && (catalogAction || data.startsWith(ChallengeReviewKeyboard.PREFIX) && data.endsWith(":edit"))
+        if (ownPrivateChat && (catalogAction || data.startsWith(ChallengeReviewKeyboard.PREFIX) && data.contains(":edit:"))
                 && privateChatUpdateHandler.awaitingReply(user)) {
             bot.execute(new AnswerCallbackQuery(callbackQuery.id()).text(botMessages.text(user.getLocale(), "menu.awaiting_input")));
             return;

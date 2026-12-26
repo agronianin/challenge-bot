@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="su.msk.nlx2.challengebot.repository.WorkoutPreviewRepository">
+    <select id="find" resultType="su.msk.nlx2.challengebot.model.WorkoutPreview">
+        SELECT message_id, revision, source_version, body_html FROM workout_preview
+        WHERE program_day_id = #{dayId} AND user_id = #{userId}
+    </select>
+
+    <select id="parts" resultType="su.msk.nlx2.challengebot.model.WorkoutPreviewPart">
+        SELECT message_id, exercise_id, video_source, body_html FROM workout_preview_part
+        WHERE program_day_id = #{dayId} AND user_id = #{userId} ORDER BY position
+    </select>
+
+    <select id="legacyMessages" resultType="int">
+        SELECT preview.message_id
+        FROM day_exercise_preview preview JOIN day_exercise assignment ON assignment.id = preview.day_exercise_id
+        WHERE assignment.program_day_id = #{dayId} AND preview.user_id = #{userId} AND preview.message_id IS NOT NULL
+        UNION
+        SELECT message_id FROM program_day_saying_preview WHERE program_day_id = #{dayId} AND user_id = #{userId}
+    </select>
+
+    <insert id="savePreview">
+        INSERT INTO workout_preview (program_day_id, user_id, message_id, revision, source_version, body_html)
+        VALUES (#{dayId}, #{userId}, #{preview.messageId}, #{preview.revision}, #{preview.sourceVersion}, #{preview.bodyHtml})
+        ON CONFLICT (program_day_id, user_id) DO UPDATE SET
+            message_id = excluded.message_id, revision = excluded.revision,
+            source_version = excluded.source_version, body_html = excluded.body_html
+    </insert>
+
+    <delete id="deleteParts">
+        DELETE FROM workout_preview_part WHERE program_day_id = #{dayId} AND user_id = #{userId}
+    </delete>
+
+    <insert id="insertParts">
+        INSERT INTO workout_preview_part (program_day_id, user_id, position, message_id, exercise_id, video_source, body_html)
+        VALUES
+        <foreach collection="parts" item="part" index="position" separator=",">
+            (#{dayId}, #{userId}, #{position}, #{part.messageId}, #{part.exerciseId}, #{part.videoSource}, #{part.bodyHtml})
+        </foreach>
+    </insert>
+
+    <insert id="queueCleanup">
+        INSERT INTO workout_preview_cleanup (program_day_id, user_id, message_id)
+        VALUES
+        <foreach collection="ids" item="id" separator=",">
+            (#{dayId}, #{userId}, #{id})
+        </foreach>
+        ON CONFLICT DO NOTHING
+    </insert>
+
+    <select id="pendingCleanup" resultType="int">
+        SELECT message_id FROM workout_preview_cleanup WHERE program_day_id = #{dayId} AND user_id = #{userId}
+    </select>
+
+    <delete id="cleaned">
+        DELETE FROM workout_preview_cleanup
+        WHERE program_day_id = #{dayId} AND user_id = #{userId} AND message_id = #{messageId}
+    </delete>
+</mapper>

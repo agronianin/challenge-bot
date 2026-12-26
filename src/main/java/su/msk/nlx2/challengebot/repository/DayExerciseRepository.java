@@ -8,7 +8,6 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.springframework.transaction.annotation.Transactional;
 import su.msk.nlx2.challengebot.model.DayExercise;
-import su.msk.nlx2.challengebot.model.DayExercisePreview;
 import su.msk.nlx2.challengebot.model.PastExercise;
 import su.msk.nlx2.challengebot.model.ReviewSource;
 import su.msk.nlx2.challengebot.model.bot.ReviewMessage;
@@ -25,17 +24,12 @@ public interface DayExerciseRepository {
 
     int replaceForReview(@Param("id") int id, @Param("revision") int revision, @Param("exerciseId") int exerciseId);
 
-    int approveForReview(@Param("id") int id, @Param("revision") int revision);
+    int approveDay(int dayId);
 
     @MapKey("dayExerciseId")
     Map<Integer, ReviewSource> findReviewSources();
 
     int renewReview(@Param("id") int id, @Param("revision") int revision);
-
-    @MapKey("dayExerciseId")
-    Map<Integer, DayExercisePreview> findPreviews(@Param("dayId") int dayId, @Param("userId") int userId);
-
-    int recordPreviewDelivery(@Param("userId") int userId, @Param("preview") DayExercisePreview preview);
 
     List<ReviewMessage> findReviewMessages(@Param("programId") int programId, @Param("dayId") Integer dayId);
 

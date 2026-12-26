@@ -54,6 +54,10 @@ public class PrivateChatUpdateHandler {
         long privateChatId = message.chat().id();
         ConversationSession session = conversationService.find(user.getTgId()).orElse(null);
         if (botRequestContextResolver.isCancel(message, adminKeyboardFactory.cancelLabel(user.getLocale()))) {
+            if (session != null && session.getReviewEdit() != null) {
+                exerciseCatalogEditor.close(privateChatId);
+                return;
+            }
             closeDialog(privateChatId, user, "common.action_cancelled");
             return;
         }

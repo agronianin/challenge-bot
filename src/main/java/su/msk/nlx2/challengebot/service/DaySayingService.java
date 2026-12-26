@@ -38,13 +38,18 @@ public class DaySayingService {
     }
 
     public String publishedText(int dayId, Locale locale) {
-        return sayings.find(dayId).filter(DaySaying::approved).map(saying -> BotMessages.escapeHtml(saying.text(locale)) + "\n\n").orElse("");
+        return sayings.find(dayId).filter(DaySaying::approved).map(saying -> text(saying, locale)).orElse("");
+    }
+
+    public String text(DaySaying saying, Locale locale) {
+        return BotMessages.escapeHtml(saying.text(locale)) + "\n\n";
     }
 
     @Transactional
     public ProgramActionResult review(int dayId, int revision, boolean approve, TgUser user) {
         ProgramDay day = days.findById(dayId).orElse(null);
-        if (day == null || !day.isReviewRequired() || !"planned".equals(day.getStatus()) || day.getProgram().getStatus() == ProgramStatus.PAUSED
+        if (day == null || !day.isRestDay() || !day.isReviewRequired() || !"planned".equals(day.getStatus())
+                || day.getProgram().getStatus() == ProgramStatus.PAUSED
                 || !user.isAdmin() || user.getId() == null || !admins.isAdministrator(day.getProgram().getId(), user.getId())) {
             return ProgramActionResult.NOT_FOUND;
         }
@@ -57,6 +62,11 @@ public class DaySayingService {
         }
         int changed = approve ? sayings.approve(dayId, revision) : sayings.replace(day, revision);
         return changed == 1 ? ProgramActionResult.SUCCESS : ProgramActionResult.NOT_FOUND;
+    }
+
+    public boolean isLegacyPreview(int dayId, int messageId, TgUser user) {
+        return days.findById(dayId).filter(day -> !day.isRestDay() || !"planned".equals(day.getStatus())).isPresent()
+                && sayings.findPreview(dayId, user.getId()).filter(previous -> previous.messageId() == messageId).isPresent();
     }
 
     public void sendPreviews(ProgramDay day, DaySaying choice) {

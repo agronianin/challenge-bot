@@ -24,6 +24,7 @@ import su.msk.nlx2.challengebot.model.ProgramDay;
 import su.msk.nlx2.challengebot.model.ProgramDayMessage;
 import su.msk.nlx2.challengebot.model.ReviewSource;
 import su.msk.nlx2.challengebot.model.TgUser;
+import su.msk.nlx2.challengebot.model.WorkoutReview;
 import su.msk.nlx2.challengebot.model.bot.ReviewMessage;
 import su.msk.nlx2.challengebot.model.message.ReviewEdit;
 import su.msk.nlx2.challengebot.model.type.ProgramActionResult;
@@ -102,8 +103,8 @@ public class DailyRunner {
         }
     }
 
-    public synchronized ProgramActionResult approveReview(int assignmentId, int revision, TgUser user) {
-        return challengeReviews.approve(assignmentId, revision, user);
+    public synchronized ProgramActionResult reviewWorkout(int dayId, int revision, int messageId, TgUser user, boolean approve) {
+        return challengeReviews.reviewDay(dayId, revision, messageId, user, approve);
     }
 
     public synchronized ProgramActionResult replaceReview(int assignmentId, int revision, int exerciseId, TgUser user) {
@@ -114,7 +115,13 @@ public class DailyRunner {
         programDayRepository.findById(dayId)
                 .filter(day -> day.isReviewRequired() && DAY_STATUS_PLANNED.equals(day.getStatus()))
                 .filter(day -> PUBLISHABLE_PROGRAM_STATUSES.contains(day.getProgram().getStatus()))
-                .ifPresent(day -> reviews.sendPreviews(day, dayExerciseRepository.findByProgramDay_IdOrderById(dayId)));
+                .filter(day -> !day.isRestDay())
+                .ifPresent(day -> {
+                    List<DayExercise> exercises = dayExerciseRepository.findByProgramDay_IdOrderById(dayId);
+                    if (!exercises.isEmpty()) {
+                        reviews.sendPreviews(new WorkoutReview(day, exercises, sayings.prepare(day)));
+                    }
+                });
     }
 
     // Проверка версии и изменение каталога не должны пересечься с публикацией уже подтверждённого дня.
@@ -144,9 +151,13 @@ public class DailyRunner {
         return sayings.review(dayId, revision, approve, user);
     }
 
+    public boolean isLegacySayingPreview(int dayId, int messageId, TgUser user) {
+        return sayings.isLegacyPreview(dayId, messageId, user);
+    }
+
     public synchronized void refreshSayingPreviews(int dayId) {
         programDayRepository.findById(dayId)
-                .filter(day -> day.isReviewRequired() && DAY_STATUS_PLANNED.equals(day.getStatus()))
+                .filter(day -> day.isRestDay() && day.isReviewRequired() && DAY_STATUS_PLANNED.equals(day.getStatus()))
                 .ifPresent(day -> sayings.sendPreviews(day, sayings.prepare(day)));
     }
 
@@ -209,9 +220,9 @@ public class DailyRunner {
             return;
         }
         DaySaying choice = sayings.prepare(day);
-        sayings.sendPreviews(day, choice);
         boolean due = !now.isBefore(publishAt);
         if (day.isRestDay()) {
+            sayings.sendPreviews(day, choice);
             if (due && choice.approved()) {
                 publish(day, List.of());
             }
@@ -222,9 +233,9 @@ public class DailyRunner {
             log.warn("Catalog cannot supply the required daily exercises for programId={}, dayId={}", day.getProgram().getId(), day.getId());
             return;
         }
-        reviews.sendPreviews(day, exercises);
-        boolean approved = exercises.stream().allMatch(entry -> entry.isReviewApproved() && Boolean.TRUE.equals(entry.getExercise().getEnabled()));
-        if (due && choice.approved() && approved) {
+        WorkoutReview review = new WorkoutReview(day, exercises, choice);
+        reviews.sendPreviews(review);
+        if (due && review.approved() && review.canApprove()) {
             publish(day, exercises);
         }
     }

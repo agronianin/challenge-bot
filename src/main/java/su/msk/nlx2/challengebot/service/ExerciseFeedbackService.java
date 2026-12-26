@@ -19,6 +19,7 @@ import su.msk.nlx2.challengebot.model.bot.PersonalExercise;
 import su.msk.nlx2.challengebot.repository.DayExerciseRepository;
 import su.msk.nlx2.challengebot.repository.ExercisePreferenceRepository;
 import su.msk.nlx2.challengebot.repository.ExerciseRepository;
+import su.msk.nlx2.challengebot.repository.PersonalDayCardRepository;
 
 @Service
 @RequiredArgsConstructor
@@ -28,6 +29,7 @@ public class ExerciseFeedbackService {
     private final DayExerciseRepository assignments;
     private final ExerciseAlternativeService alternatives;
     private final RepsCalculator repsCalculator;
+    private final PersonalDayCardRepository cards;
 
     @Transactional
     public PersonalExercise issue(DayExercise assignment, TgUser user) {
@@ -69,27 +71,52 @@ public class ExerciseFeedbackService {
                 .isPresent();
     }
 
-    public boolean rate(int assignmentId, int exerciseId, TgUser user, BigDecimal factor) {
-        return preferences.rate(user.getId(), exerciseId, assignmentId, factor) > 0;
+    public boolean canChooseAlternative(int assignmentId, int exerciseId, TgUser user) {
+        return preferences.find(user.getId(), exerciseId)
+                .filter(preference -> Objects.equals(preference.assignmentId(), assignmentId) && preference.alternativeOpen())
+                .isPresent();
     }
 
+    public Optional<Integer> activeDay(int assignmentId, TgUser user) {
+        return preferences.activeDay(user.getId(), assignmentId);
+    }
+
+    @Transactional
+    public boolean rate(int assignmentId, int exerciseId, TgUser user, String choice, BigDecimal factor) {
+        if (activeDay(assignmentId, user).isEmpty() || preferences.rate(user.getId(), exerciseId, assignmentId, factor) == 0) {
+            return false;
+        }
+        cards.recordRating(assignmentId, exerciseId, user.getId(), choice);
+        return true;
+    }
+
+    @Transactional
     public boolean markUnavailable(int assignmentId, int exerciseId, TgUser user) {
-        return preferences.markUnavailable(user.getId(), exerciseId, assignmentId) > 0;
+        if (activeDay(assignmentId, user).isEmpty() || preferences.markUnavailable(user.getId(), exerciseId, assignmentId) == 0) {
+            return false;
+        }
+        cards.recordRating(assignmentId, exerciseId, user.getId(), "no");
+        return true;
     }
 
+    @Transactional
     public boolean skipAlternative(int assignmentId, int exerciseId, TgUser user) {
-        return preferences.chooseReplacement(user.getId(), exerciseId, assignmentId, null) > 0;
+        if (activeDay(assignmentId, user).isEmpty() || preferences.chooseReplacement(user.getId(), exerciseId, assignmentId, null) == 0) {
+            return false;
+        }
+        cards.recordRating(assignmentId, exerciseId, user.getId(), "skip");
+        return true;
     }
 
     public Optional<Exercise> alternative(int assignmentId, int exerciseId, TgUser user) {
         return exercises.findById(exerciseId).flatMap(alternatives::findAlternative)
-                .flatMap(exercise -> resolve(exercise, assignmentId, user, new HashSet<>(Set.of(exerciseId))));
+                .flatMap(exercise -> resolve(exercise, assignmentId, user, new HashSet<>(Set.of(exerciseId))))
+                .filter(exercise -> preferences.canIssue(user.getId(), exercise.getId(), assignmentId));
     }
 
     @Transactional
     public PersonalExercise acceptAlternative(int assignmentId, int exerciseId, int alternativeId, TgUser user) {
-        ExercisePreference current = preferences.find(user.getId(), exerciseId).orElse(null);
-        if (current == null || !Objects.equals(current.assignmentId(), assignmentId) || !current.alternativeOpen()) {
+        if (!canChooseAlternative(assignmentId, exerciseId, user) || activeDay(assignmentId, user).isEmpty()) {
             return null;
         }
         Exercise replacement = alternative(assignmentId, exerciseId, user).filter(exercise -> exercise.getId().equals(alternativeId)).orElse(null);
@@ -103,6 +130,7 @@ public class ExerciseFeedbackService {
         PersonalExercise issued = issue(assignment, replacement, user, true);
         if (issued != null) {
             preferences.chooseReplacement(user.getId(), exerciseId, assignmentId, alternativeId);
+            cards.recordRating(assignmentId, exerciseId, user.getId(), "choose");
         }
         return issued;
     }

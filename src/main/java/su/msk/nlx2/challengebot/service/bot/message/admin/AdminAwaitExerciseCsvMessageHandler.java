@@ -11,7 +11,7 @@ import su.msk.nlx2.challengebot.model.type.ConversationStep;
 import su.msk.nlx2.challengebot.service.BotMessages;
 import su.msk.nlx2.challengebot.service.CsvImporter;
 import su.msk.nlx2.challengebot.service.bot.MessageSender;
-import su.msk.nlx2.challengebot.service.bot.conversation.ConversationService;
+import su.msk.nlx2.challengebot.service.bot.conversation.MenuDialog;
 import su.msk.nlx2.challengebot.service.bot.document.TelegramDocumentService;
 import su.msk.nlx2.challengebot.service.bot.keyboard.AdminKeyboardFactory;
 import su.msk.nlx2.challengebot.service.bot.message.MessageHandler;
@@ -24,7 +24,7 @@ public class AdminAwaitExerciseCsvMessageHandler extends MessageHandler {
     private final BotMessages botMessages;
     private final CsvImporter csvImporter;
     private final TelegramDocumentService telegramDocumentService;
-    private final ConversationService conversationService;
+    private final MenuDialog dialog;
     private final AdminKeyboardFactory adminKeyboardFactory;
 
     @Override
@@ -43,24 +43,21 @@ public class AdminAwaitExerciseCsvMessageHandler extends MessageHandler {
             return;
         }
         Path tempFile = null;
+        ExerciseCsvImportResult result;
         try {
             tempFile = telegramDocumentService.downloadToTempFile(context.message().document(), "exercise-import-");
-            ExerciseCsvImportResult result = csvImporter.importExercises(tempFile);
-            conversationService.clear(context.tgUserId());
-            messageSender.sendText(
-                    context.privateChatId(),
-                    botMessages.text(context.locale(), "admin.exercise_csv.success", result.createdCount(), result.updatedCount()),
-                    adminKeyboardFactory.adminSectionMenu(context.locale())
-            );
+            result = csvImporter.importExercises(tempFile);
         } catch (Exception e) {
             messageSender.sendText(
                     context.privateChatId(),
-                    botMessages.text(context.locale(), "admin.exercise_csv.error", resolveErrorMessage(e)),
+                    botMessages.text(context.locale(), "admin.exercise_csv.error", BotMessages.escapeHtml(resolveErrorMessage(e))),
                     adminKeyboardFactory.cancelOnly(context.locale())
             );
+            return;
         } finally {
             deleteTempFile(tempFile);
         }
+        dialog.finishAdmin(context, botMessages.text(context.locale(), "admin.exercise_csv.success", result.createdCount(), result.updatedCount()));
     }
 
     private boolean isCsvDocument(MessageHandlerContext context) {

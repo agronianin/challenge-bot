@@ -10,6 +10,10 @@ import su.msk.nlx2.challengebot.model.ExercisePreference;
 public interface ExercisePreferenceRepository {
     Optional<ExercisePreference> find(@Param("userId") int userId, @Param("exerciseId") int exerciseId);
 
+    Optional<Integer> activeDay(@Param("userId") int userId, @Param("assignmentId") int assignmentId);
+
+    boolean canIssue(@Param("userId") int userId, @Param("exerciseId") int exerciseId, @Param("assignmentId") int assignmentId);
+
     int issue(@Param("userId") int userId, @Param("exerciseId") int exerciseId, @Param("assignmentId") int assignmentId);
 
     void retirePreviousAssignment(

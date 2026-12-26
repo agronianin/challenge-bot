@@ -17,6 +17,6 @@ public class UserMenuChangeLanguageActionHandler extends UserMenuActionHandler {
 
     @Override
     public void handle(UserMenuActionContext context) {
-        privateChatUpdateHandler.showLocaleSelection(context.privateChatId(), context.user());
+        privateChatUpdateHandler.showLocaleSelection(context.privateChatId(), context.messageId(), context.user());
     }
 }

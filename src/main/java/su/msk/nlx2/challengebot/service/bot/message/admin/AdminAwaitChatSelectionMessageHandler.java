@@ -9,8 +9,8 @@ import su.msk.nlx2.challengebot.service.BotMessages;
 import su.msk.nlx2.challengebot.service.ChallengeAdminService;
 import su.msk.nlx2.challengebot.service.bot.MessageSender;
 import su.msk.nlx2.challengebot.service.bot.conversation.ConversationService;
+import su.msk.nlx2.challengebot.service.bot.conversation.MenuDialog;
 import su.msk.nlx2.challengebot.service.bot.keyboard.AdminKeyboardFactory;
-import su.msk.nlx2.challengebot.service.bot.keyboard.UserKeyboardFactory;
 import su.msk.nlx2.challengebot.service.bot.message.MessageHandler;
 import su.msk.nlx2.challengebot.service.bot.message.MessageHandlerContext;
 
@@ -22,7 +22,7 @@ public class AdminAwaitChatSelectionMessageHandler extends MessageHandler {
     private final ConversationService conversationService;
     private final ChallengeAdminService challengeAdminService;
     private final AdminKeyboardFactory adminKeyboardFactory;
-    private final UserKeyboardFactory userKeyboardFactory;
+    private final MenuDialog dialog;
 
     @Override
     public ConversationStep getStep() {
@@ -48,12 +48,7 @@ public class AdminAwaitChatSelectionMessageHandler extends MessageHandler {
             return;
         }
         if (challengeAdminService.hasActiveOrScheduledProgram(context.message().chatShared().chatId())) {
-            conversationService.clear(context.tgUserId());
-            messageSender.sendText(
-                    context.privateChatId(),
-                    botMessages.text(context.locale(), "challenge.create.already_exists"),
-                    userKeyboardFactory.mainMenu(context.locale(), true, context.activeParticipant())
-            );
+            dialog.finish(context, botMessages.text(context.locale(), "challenge.create.already_exists"));
             return;
         }
         ConversationSession session = conversationService.find(context.tgUserId()).orElseThrow();
@@ -64,15 +59,8 @@ public class AdminAwaitChatSelectionMessageHandler extends MessageHandler {
         session.setChatTitle(chatTitle);
         session.setStartDate(LocalDate.now().plusDays(1));
         session.setStep(ConversationStep.CREATE_CHALLENGE_AWAIT_DAYS_TOTAL);
-        messageSender.sendText(
-                context.privateChatId(),
-                botMessages.text(context.locale(), "challenge.create.start_date_auto", session.getStartDate()),
-                adminKeyboardFactory.cancelOnly(context.locale())
-        );
-        messageSender.sendText(
-                context.privateChatId(),
-                botMessages.text(context.locale(), "challenge.create.ask_days_total"),
-                adminKeyboardFactory.cancelOnly(context.locale())
-        );
+        String confirmation = botMessages.text(context.locale(), "challenge.create.start_date_auto", session.getStartDate());
+        String question = botMessages.text(context.locale(), "challenge.create.ask_days_total");
+        messageSender.sendText(context.privateChatId(), confirmation + "\n\n" + question, adminKeyboardFactory.cancelOnly(context.locale()));
     }
 }

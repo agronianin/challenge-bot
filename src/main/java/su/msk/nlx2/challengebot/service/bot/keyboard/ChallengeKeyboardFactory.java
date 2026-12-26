@@ -5,6 +5,7 @@ import com.pengrad.telegrambot.model.request.InlineKeyboardMarkup;
 import java.util.Locale;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+import su.msk.nlx2.challengebot.model.DayCompletion;
 import su.msk.nlx2.challengebot.service.BotMessages;
 
 @Component
@@ -13,6 +14,7 @@ public class ChallengeKeyboardFactory {
     public static final String JOIN_CHALLENGE_CALLBACK_PREFIX = "join_challenge:";
 
     public static final String COMPLETE_DAY_CALLBACK_PREFIX = "complete_day:";
+    public static final String UNDO_DAY_CALLBACK_PREFIX = "undo_day:";
 
     private final BotMessages botMessages;
 
@@ -23,10 +25,10 @@ public class ChallengeKeyboardFactory {
         );
     }
 
-    public InlineKeyboardMarkup completeDayKeyboard(Locale locale, Integer dayId) {
-        return new InlineKeyboardMarkup(
-                new InlineKeyboardButton(botMessages.text(locale, "challenge.complete.button"))
-                        .callbackData(COMPLETE_DAY_CALLBACK_PREFIX + dayId)
-        );
+    public InlineKeyboardMarkup completeDayKeyboard(Locale locale, int dayId, DayCompletion status) {
+        String label = botMessages.text(locale, status.completed() ? "challenge.complete.undo_button" : "challenge.complete.button");
+        String prefix = status.completed() ? UNDO_DAY_CALLBACK_PREFIX : COMPLETE_DAY_CALLBACK_PREFIX;
+        String revision = status.revision() == 0 && !status.completed() ? "" : ":" + status.revision();
+        return new InlineKeyboardMarkup(new InlineKeyboardButton(label).callbackData(prefix + dayId + revision));
     }
 }

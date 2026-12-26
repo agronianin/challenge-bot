@@ -6,6 +6,7 @@ import java.util.Locale;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import su.msk.nlx2.challengebot.model.Exercise;
+import su.msk.nlx2.challengebot.model.ExerciseRating;
 import su.msk.nlx2.challengebot.service.BotMessages;
 
 @Component
@@ -15,9 +16,14 @@ public class ExerciseFeedbackKeyboard {
 
     private final BotMessages botMessages;
 
-    public InlineKeyboardButton rateButton(Locale locale, int assignmentId, Exercise exercise) {
-        String label = botMessages.text(locale, "feedback.rate_button", exercise.getName());
-        return new InlineKeyboardButton(label).callbackData(PREFIX + assignmentId + ":" + exercise.getId() + ":rate");
+    public InlineKeyboardButton action(Locale locale, ExerciseRating row) {
+        String action = row.choice() == null ? "rate" : "offer";
+        String label = botMessages.text(locale, "feedback." + action + "_button", row.exerciseName());
+        return new InlineKeyboardButton(label).callbackData(PREFIX + row.assignmentId() + ":" + row.exerciseId() + ":" + action);
+    }
+
+    public InlineKeyboardButton back(Locale locale, int assignmentId, int exerciseId) {
+        return button(locale, "back", assignmentId, exerciseId);
     }
 
     public InlineKeyboardMarkup ratings(Locale locale, int assignmentId, int exerciseId) {
@@ -27,8 +33,15 @@ public class ExerciseFeedbackKeyboard {
                 .addRow(button(locale, "hard", assignmentId, exerciseId), button(locale, "very_hard", assignmentId, exerciseId));
     }
 
-    public InlineKeyboardMarkup confirm(Locale locale, int assignmentId, int exerciseId) {
-        return new InlineKeyboardMarkup(button(locale, "yes", assignmentId, exerciseId), button(locale, "no", assignmentId, exerciseId));
+    public InlineKeyboardMarkup confirm(Locale locale, int assignmentId, int exerciseId, boolean inSummary) {
+        if (inSummary) {
+            return new InlineKeyboardMarkup(button(locale, "yes", assignmentId, exerciseId), button(locale, "no", assignmentId, exerciseId));
+        }
+        String prefix = PREFIX + assignmentId + ":" + exerciseId + ":";
+        return new InlineKeyboardMarkup(
+                new InlineKeyboardButton(botMessages.text(locale, "feedback.managed")).callbackData(prefix + "yes"),
+                new InlineKeyboardButton(botMessages.text(locale, "feedback.failed")).callbackData(prefix + "no")
+        ).addRow(button(locale, "ratings", assignmentId, exerciseId));
     }
 
     public InlineKeyboardMarkup alternative(Locale locale, int assignmentId, int exerciseId, Exercise alternative) {

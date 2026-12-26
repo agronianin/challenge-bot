@@ -1,7 +1,6 @@
 package su.msk.nlx2.challengebot.service.bot.message.admin;
 
 import com.pengrad.telegrambot.model.UsersShared;
-import com.pengrad.telegrambot.model.request.ReplyKeyboardRemove;
 import com.pengrad.telegrambot.model.shared.SharedUser;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
@@ -15,6 +14,7 @@ import su.msk.nlx2.challengebot.service.ChallengeAdminService;
 import su.msk.nlx2.challengebot.service.UserService;
 import su.msk.nlx2.challengebot.service.bot.MessageSender;
 import su.msk.nlx2.challengebot.service.bot.conversation.ConversationService;
+import su.msk.nlx2.challengebot.service.bot.conversation.MenuDialog;
 import su.msk.nlx2.challengebot.service.bot.keyboard.AdminKeyboardFactory;
 import su.msk.nlx2.challengebot.service.bot.message.MessageHandler;
 import su.msk.nlx2.challengebot.service.bot.message.MessageHandlerContext;
@@ -23,6 +23,7 @@ import su.msk.nlx2.challengebot.service.bot.message.MessageHandlerContext;
 @RequiredArgsConstructor
 public class AdminAwaitChallengeAdminSelectionMessageHandler extends MessageHandler {
     private final ConversationService conversations;
+    private final MenuDialog dialog;
     private final ChallengeAdminService challenges;
     private final UserService users;
     private final BotMessages messages;
@@ -45,7 +46,7 @@ public class AdminAwaitChallengeAdminSelectionMessageHandler extends MessageHand
                 .orElse(null);
         TgUser actor = users.findByTgId(context.tgUserId()).orElse(null);
         if (programId == null || actor == null || !challenges.canAppointAdministrators(programId, actor)) {
-            finish(context, "admin.challenge.admin_unavailable");
+            dialog.finish(context, messages.text(context.locale(), "admin.challenge.admin_unavailable"));
             return;
         }
         UsersShared selection = context.message().usersShared();
@@ -57,8 +58,8 @@ public class AdminAwaitChallengeAdminSelectionMessageHandler extends MessageHand
         }
         ProgramActionResult result = challenges.appointAdministrator(programId, actor, shared[0].userId());
         switch (result) {
-            case SUCCESS -> finish(context, "admin.challenge.appointed");
-            case NO_CHANGES -> finish(context, "admin.challenge.already_admin");
+            case SUCCESS -> dialog.finishAdmin(context, messages.text(context.locale(), "admin.challenge.appointed", programId));
+            case NO_CHANGES -> dialog.finishAdmin(context, messages.text(context.locale(), "admin.challenge.already_admin", programId));
             case NOT_FOUND -> retry(context, programId, "admin.challenge.appoint_invalid_user");
         }
     }
@@ -69,10 +70,5 @@ public class AdminAwaitChallengeAdminSelectionMessageHandler extends MessageHand
                 messages.text(context.locale(), key, programId),
                 keyboard.addChallengeAdminKeyboard(context.locale(), programId)
         );
-    }
-
-    private void finish(MessageHandlerContext context, String key) {
-        conversations.clear(context.tgUserId(), getStep());
-        sender.sendText(context.privateChatId(), messages.text(context.locale(), key), new ReplyKeyboardRemove());
     }
 }

@@ -5,10 +5,10 @@ import su.msk.nlx2.challengebot.service.bot.message.MessageHandlerContext;
 
 import lombok.RequiredArgsConstructor;
 import su.msk.nlx2.challengebot.service.bot.conversation.ConversationService;
+import su.msk.nlx2.challengebot.service.bot.conversation.MenuDialog;
 import su.msk.nlx2.challengebot.service.bot.keyboard.AdminKeyboardFactory;
 import su.msk.nlx2.challengebot.service.bot.MessageSender;
 import su.msk.nlx2.challengebot.service.bot.keyboard.ChallengeKeyboardFactory;
-import su.msk.nlx2.challengebot.service.bot.keyboard.UserKeyboardFactory;
 import su.msk.nlx2.challengebot.model.Program;
 import su.msk.nlx2.challengebot.model.type.ConversationStep;
 import su.msk.nlx2.challengebot.model.message.ConversationSession;
@@ -25,7 +25,7 @@ public class AdminAwaitConfirmationMessageHandler extends MessageHandler {
     private final ConversationService conversationService;
     private final AdminKeyboardFactory adminKeyboardFactory;
     private final ChallengeKeyboardFactory challengeKeyboardFactory;
-    private final UserKeyboardFactory userKeyboardFactory;
+    private final MenuDialog dialog;
 
     @Override
     public ConversationStep getStep() {
@@ -52,7 +52,8 @@ public class AdminAwaitConfirmationMessageHandler extends MessageHandler {
             );
             return;
         }
-        conversationService.clear(context.tgUserId());
+        String title = BotMessages.escapeHtml(session.getChatTitle());
+        dialog.finish(context, botMessages.text(context.locale(), "challenge.create.private_created", title, program.getId()));
         messageSender.sendText(
                 session.getChatTgId(),
                 botMessages.text(
@@ -64,11 +65,6 @@ public class AdminAwaitConfirmationMessageHandler extends MessageHandler {
                         session.getTimezone()
                 ),
                 challengeKeyboardFactory.joinChallengeKeyboard(context.locale(), program.getId())
-        );
-        messageSender.sendText(
-                context.privateChatId(),
-                botMessages.text(context.locale(), "challenge.create.private_created", session.getChatTitle(), program.getId()),
-                userKeyboardFactory.mainMenu(context.locale(), true, context.activeParticipant())
         );
     }
 }

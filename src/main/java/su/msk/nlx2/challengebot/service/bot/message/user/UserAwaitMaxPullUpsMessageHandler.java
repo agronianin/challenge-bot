@@ -10,8 +10,8 @@ import su.msk.nlx2.challengebot.service.BotMessages;
 import su.msk.nlx2.challengebot.service.UserService;
 import su.msk.nlx2.challengebot.service.bot.MessageSender;
 import su.msk.nlx2.challengebot.service.bot.conversation.ConversationService;
+import su.msk.nlx2.challengebot.service.bot.conversation.MenuDialog;
 import su.msk.nlx2.challengebot.service.bot.keyboard.AdminKeyboardFactory;
-import su.msk.nlx2.challengebot.service.bot.keyboard.UserKeyboardFactory;
 import su.msk.nlx2.challengebot.service.bot.message.MessageHandler;
 import su.msk.nlx2.challengebot.service.bot.message.MessageHandlerContext;
 import su.msk.nlx2.challengebot.service.bot.message.MessageParsingUtils;
@@ -23,7 +23,7 @@ public class UserAwaitMaxPullUpsMessageHandler extends MessageHandler {
     private final BotMessages botMessages;
     private final UserService userService;
     private final ConversationService conversationService;
-    private final UserKeyboardFactory userKeyboardFactory;
+    private final MenuDialog dialog;
     private final AdminKeyboardFactory adminKeyboardFactory;
     private final UserAwaitMaxPushUpsMessageHandler pushUpsHandler;
 
@@ -32,13 +32,15 @@ public class UserAwaitMaxPullUpsMessageHandler extends MessageHandler {
         return ConversationStep.AWAIT_MAX_PULL_UPS;
     }
 
-    public void start(long chatId, long tgUserId, Locale locale, boolean trainingOnboarding) {
-        conversationService.start(tgUserId, getStep()).setTrainingOnboarding(trainingOnboarding);
-        messageSender.sendText(
+    public void start(long chatId, Integer menuId, Locale locale, boolean trainingOnboarding) {
+        dialog.begin(
                 chatId,
+                menuId,
+                locale,
+                getStep(),
                 botMessages.text(locale, "user.onboarding.max_pull_ups.measure"),
-                adminKeyboardFactory.cancelOnly(locale).isPersistent(false).oneTimeKeyboard(true)
-        );
+                adminKeyboardFactory.cancelOnly(locale)
+        ).ifPresent(session -> session.setTrainingOnboarding(trainingOnboarding));
     }
 
     @Override
@@ -48,22 +50,18 @@ public class UserAwaitMaxPullUpsMessageHandler extends MessageHandler {
             messageSender.sendText(
                     context.privateChatId(),
                     botMessages.text(context.locale(), "user.onboarding.max_pull_ups.invalid"),
-                    adminKeyboardFactory.cancelOnly(context.locale()).isPersistent(false).oneTimeKeyboard(true)
+                    adminKeyboardFactory.cancelOnly(context.locale())
             );
             return;
         }
         boolean trainingOnboarding = conversationService.find(context.tgUserId()).map(ConversationSession::isTrainingOnboarding).orElse(false);
         TgUser user = userService.setMaxPullUps(context.tgUserId(), maxPullUps);
-        conversationService.clear(context.tgUserId(), getStep());
+        String result = botMessages.text(context.locale(), "user.onboarding.max_pull_ups.saved", maxPullUps);
         if (trainingOnboarding && user.getMaxPushUps() == null) {
-            messageSender.sendText(context.privateChatId(), botMessages.text(context.locale(), "user.onboarding.max_pull_ups.saved", maxPullUps));
-            pushUpsHandler.start(context.privateChatId(), context.tgUserId(), context.locale());
+            messageSender.sendText(context.privateChatId(), result);
+            pushUpsHandler.start(context.privateChatId(), null, context.locale());
             return;
         }
-        messageSender.sendText(
-                context.privateChatId(),
-                botMessages.text(context.locale(), "user.onboarding.max_pull_ups.saved", maxPullUps),
-                userKeyboardFactory.mainMenu(context.locale(), user.isAdmin(), context.activeParticipant())
-        );
+        dialog.finish(context, result);
     }
 }

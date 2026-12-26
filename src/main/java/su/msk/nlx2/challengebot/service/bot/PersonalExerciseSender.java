@@ -24,24 +24,13 @@ public class PersonalExerciseSender {
     private final ExerciseFeedbackService feedback;
     private final ExerciseFeedbackKeyboard keyboard;
 
-    public void send(int assignmentId, PersonalExercise personalExercise, TgUser user, Locale locale) {
+    public SentMessageInfo send(int assignmentId, PersonalExercise personalExercise, TgUser user, Locale locale) {
         Exercise exercise = personalExercise.exercise();
         InlineKeyboardMarkup ratings = feedback.isPending(assignmentId, exercise.getId(), user)
                 ? keyboard.ratings(locale, assignmentId, exercise.getId())
                 : null;
-        sendExercise(personalExercise, user, locale, ratings);
-    }
-
-    public boolean sendPreview(Exercise assigned, PersonalExercise preview, TgUser user, Locale locale, InlineKeyboardMarkup actions) {
-        if (preview == null) {
-            return messageSender.sendTextWithResult(user.getTgId(), skippedText(assigned, locale), actions).messageId() != null;
-        }
-        return sendExercise(preview, user, locale, actions).messageId() != null;
-    }
-
-    private SentMessageInfo sendExercise(PersonalExercise personalExercise, TgUser user, Locale locale, InlineKeyboardMarkup actions) {
         String caption = caption(personalExercise, locale);
-        return messageSender.sendVideo(user.getTgId(), personalExercise.exercise(), caption, caption, actions);
+        return messageSender.sendVideo(user.getTgId(), exercise, caption, caption, ratings);
     }
 
     String caption(PersonalExercise exercise, Locale locale) {

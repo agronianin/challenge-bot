@@ -40,8 +40,14 @@ public class AdminKeyboardFactory {
 
     private final BotMessages botMessages;
 
+    public static boolean isChallengeManagementAction(String data) {
+        return data.startsWith(CHALLENGE_ADMIN_CALLBACK_PREFIX) || data.startsWith(CHALLENGE_PAUSE_CALLBACK_PREFIX)
+                || data.startsWith(CHALLENGE_DELETE_CALLBACK_PREFIX) || data.startsWith(CHALLENGE_DELETE_CONFIRM_CALLBACK_PREFIX)
+                || data.startsWith(CHALLENGE_DELETE_CANCEL_CALLBACK_PREFIX) || data.startsWith(CHALLENGE_REPUBLISH_LAST_DAY_CALLBACK_PREFIX);
+    }
+
     public ReplyKeyboardMarkup cancelOnly(Locale locale) {
-        return new ReplyKeyboardMarkup(cancelLabel(locale)).resizeKeyboard(true).isPersistent(true);
+        return new ReplyKeyboardMarkup(cancelLabel(locale)).resizeKeyboard(true).oneTimeKeyboard(true);
     }
 
     public ReplyKeyboardMarkup addAdminKeyboard(Locale locale) {
@@ -63,7 +69,7 @@ public class AdminKeyboardFactory {
                 .requestName(true)
                 .requestUsername(true);
         KeyboardButton pickUser = new KeyboardButton(botMessages.text(locale, "menu.admin.pick_user")).requestUsers(requestUsers);
-        return new ReplyKeyboardMarkup(pickUser).addRow(cancelLabel(locale)).resizeKeyboard(true).isPersistent(true);
+        return new ReplyKeyboardMarkup(pickUser).addRow(cancelLabel(locale)).resizeKeyboard(true).oneTimeKeyboard(true);
     }
 
     public ReplyKeyboardMarkup selectChatKeyboard(Locale locale) {
@@ -72,19 +78,19 @@ public class AdminKeyboardFactory {
                 .requestTitle(true)
                 .requestUsername(true);
         KeyboardButton pickChat = new KeyboardButton(botMessages.text(locale, "menu.admin.pick_chat")).requestChat(requestChat);
-        return new ReplyKeyboardMarkup(pickChat).addRow(cancelLabel(locale)).resizeKeyboard(true).isPersistent(true);
+        return new ReplyKeyboardMarkup(pickChat).addRow(cancelLabel(locale)).resizeKeyboard(true).oneTimeKeyboard(true);
     }
 
     public ReplyKeyboardMarkup challengeConfirmationKeyboard(Locale locale) {
-        return new ReplyKeyboardMarkup(createChallengeLabel(locale), cancelLabel(locale)).resizeKeyboard(true).isPersistent(true);
+        return new ReplyKeyboardMarkup(createChallengeLabel(locale), cancelLabel(locale)).resizeKeyboard(true).oneTimeKeyboard(true);
     }
 
     public ReplyKeyboardMarkup percentKeyboard(Locale locale, BigDecimal defaultPercent) {
-        return new ReplyKeyboardMarkup(defaultPercent.toPlainString(), cancelLabel(locale)).resizeKeyboard(true).isPersistent(true);
+        return new ReplyKeyboardMarkup(defaultPercent.toPlainString(), cancelLabel(locale)).resizeKeyboard(true).oneTimeKeyboard(true);
     }
 
     public ReplyKeyboardMarkup difficultyKeyboard(Locale locale) {
-        return new ReplyKeyboardMarkup("1", "2", "3", "4", "5").addRow(cancelLabel(locale)).resizeKeyboard(true).isPersistent(true);
+        return new ReplyKeyboardMarkup("1", "2", "3", "4", "5").addRow(cancelLabel(locale)).resizeKeyboard(true).oneTimeKeyboard(true);
     }
 
     public ReplyKeyboardMarkup timezoneKeyboard(Locale locale) {
@@ -96,7 +102,7 @@ public class AdminKeyboardFactory {
                 .addRow(TIMEZONE_ROW_6)
                 .addRow(cancelLabel(locale))
                 .resizeKeyboard(true)
-                .isPersistent(true);
+                .oneTimeKeyboard(true);
     }
 
     public InlineKeyboardMarkup adminSectionMenu(Locale locale) {

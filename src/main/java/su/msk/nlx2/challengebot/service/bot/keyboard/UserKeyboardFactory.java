@@ -70,7 +70,8 @@ public class UserKeyboardFactory {
                                 .callbackData(SET_LOCALE_CALLBACK_PREFIX + "ru"),
                         new InlineKeyboardButton(botMessages.text(locale, "locale.option.en"))
                                 .callbackData(SET_LOCALE_CALLBACK_PREFIX + "en")
-                );
+                )
+                .addRow(new InlineKeyboardButton(botMessages.text(locale, "menu.main")).callbackData(USER_MENU_OPEN_MAIN_CALLBACK));
     }
 
     public InlineKeyboardMarkup remindersKeyboard(Locale locale, List<UserReminder> reminders) {

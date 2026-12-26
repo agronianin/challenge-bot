@@ -2,12 +2,14 @@ package su.msk.nlx2.challengebot.service.bot.keyboard;
 
 import com.pengrad.telegrambot.model.request.InlineKeyboardButton;
 import com.pengrad.telegrambot.model.request.InlineKeyboardMarkup;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+import su.msk.nlx2.challengebot.model.Exercise;
 import su.msk.nlx2.challengebot.model.ExerciseType;
 import su.msk.nlx2.challengebot.model.message.CatalogPosition;
 import su.msk.nlx2.challengebot.model.message.ExerciseEditState;
@@ -19,17 +21,39 @@ import su.msk.nlx2.challengebot.service.BotMessages;
 @RequiredArgsConstructor
 public class ExerciseEditorKeyboard {
     public static final int TYPE_PAGE_SIZE = 8;
+    private static final int OPTIONS_PER_PAGE = 8;
 
     private final BotMessages messages;
 
-    public InlineKeyboardMarkup menu(Locale locale, ExerciseEditState state) {
+    public InlineKeyboardMarkup menu(Locale locale, ExerciseEditState state, boolean review) {
         InlineKeyboardMarkup keyboard = new InlineKeyboardMarkup();
+        if (review) {
+            String label = messages.text(locale, "challenge.review.replace_button");
+            keyboard.addRow(new InlineKeyboardButton(label).callbackData(callback(state, "replace")));
+        }
         for (ExerciseEditField field : ExerciseEditField.values()) {
             if (field.isAvailable(state.exercise())) {
                 keyboard.addRow(new InlineKeyboardButton(fieldLabel(locale, field)).callbackData(callback(state, field.key())));
             }
         }
-        return keyboard.addRow(button(locale, state, "card", "card"));
+        return keyboard.addRow(button(locale, state, review ? "summary" : "card", "card"));
+    }
+
+    public InlineKeyboardMarkup replacementOptions(Locale locale, ExerciseEditState state, List<Exercise> options, int requestedPage) {
+        int lastPage = Math.max(0, (options.size() - 1) / OPTIONS_PER_PAGE);
+        int page = Math.clamp(requestedPage, 0, lastPage);
+        int offset = page * OPTIONS_PER_PAGE;
+        InlineKeyboardMarkup keyboard = new InlineKeyboardMarkup();
+        for (Exercise exercise : options.subList(offset, Math.min(offset + OPTIONS_PER_PAGE, options.size()))) {
+            keyboard.addRow(new InlineKeyboardButton(exercise.getName()).callbackData(callback(state, "choose-" + exercise.getId())));
+        }
+        if (page > 0) {
+            keyboard.addRow(button(locale, state, "previous", "page-" + (page - 1)));
+        }
+        if (page < lastPage) {
+            keyboard.addRow(button(locale, state, "next", "page-" + (page + 1)));
+        }
+        return keyboard.addRow(button(locale, state, "card", "cancel"));
     }
 
     public InlineKeyboardMarkup backToList(Locale locale, CatalogPosition position) {

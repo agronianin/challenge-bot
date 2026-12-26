@@ -8,9 +8,8 @@ import su.msk.nlx2.challengebot.model.type.ConversationStep;
 import su.msk.nlx2.challengebot.service.BotMessages;
 import su.msk.nlx2.challengebot.service.UserService;
 import su.msk.nlx2.challengebot.service.bot.MessageSender;
-import su.msk.nlx2.challengebot.service.bot.conversation.ConversationService;
+import su.msk.nlx2.challengebot.service.bot.conversation.MenuDialog;
 import su.msk.nlx2.challengebot.service.bot.keyboard.AdminKeyboardFactory;
-import su.msk.nlx2.challengebot.service.bot.keyboard.UserKeyboardFactory;
 import su.msk.nlx2.challengebot.service.bot.message.MessageHandler;
 import su.msk.nlx2.challengebot.service.bot.message.MessageHandlerContext;
 
@@ -20,9 +19,8 @@ public class AdminAwaitUserSelectionMessageHandler extends MessageHandler {
     private final MessageSender messageSender;
     private final BotMessages botMessages;
     private final UserService userService;
-    private final ConversationService conversationService;
+    private final MenuDialog dialog;
     private final AdminKeyboardFactory adminKeyboardFactory;
-    private final UserKeyboardFactory userKeyboardFactory;
 
     @Override
     public ConversationStep getStep() {
@@ -48,7 +46,7 @@ public class AdminAwaitUserSelectionMessageHandler extends MessageHandler {
             return;
         }
         SharedUser[] users = context.message().usersShared().users();
-        if (users == null || users.length == 0) {
+        if (users == null || users.length != 1 || users[0] == null || users[0].userId() == null) {
             messageSender.sendText(
                     context.privateChatId(),
                     botMessages.text(context.locale(), "admin.add_admin.user_missing"),
@@ -57,11 +55,6 @@ public class AdminAwaitUserSelectionMessageHandler extends MessageHandler {
             return;
         }
         TgUser promotedUser = userService.promoteToAdmin(users[0]);
-        conversationService.clear(context.tgUserId());
-        messageSender.sendText(
-                context.privateChatId(),
-                botMessages.text(context.locale(), "admin.add_admin.success", promotedUser.getName()),
-                userKeyboardFactory.mainMenu(context.locale(), true, context.activeParticipant())
-        );
+        dialog.finish(context, botMessages.text(context.locale(), "admin.add_admin.success", BotMessages.escapeHtml(promotedUser.getName())));
     }
 }

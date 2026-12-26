@@ -2,18 +2,17 @@ package su.msk.nlx2.challengebot.service.bot.keyboard;
 
 import com.pengrad.telegrambot.model.request.InlineKeyboardButton;
 import com.pengrad.telegrambot.model.request.InlineKeyboardMarkup;
-import java.util.List;
 import java.util.Locale;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
-import su.msk.nlx2.challengebot.model.Exercise;
+import su.msk.nlx2.challengebot.model.DayExercise;
+import su.msk.nlx2.challengebot.model.WorkoutReview;
 import su.msk.nlx2.challengebot.service.BotMessages;
 
 @Component
 @RequiredArgsConstructor
 public class ChallengeReviewKeyboard {
     public static final String PREFIX = "review:";
-    private static final int OPTIONS_PER_PAGE = 8;
 
     private final BotMessages messages;
 
@@ -25,30 +24,24 @@ public class ChallengeReviewKeyboard {
         );
     }
 
-    public InlineKeyboardMarkup actions(Locale locale, int assignmentId, int revision) {
-        String scope = PREFIX + assignmentId + ":" + revision + ":";
-        return new InlineKeyboardMarkup(
-                new InlineKeyboardButton(messages.text(locale, "challenge.review.approve_button")).callbackData(scope + "approve"),
-                new InlineKeyboardButton(messages.text(locale, "challenge.review.replace_button")).callbackData(scope + "options")
-        );
-    }
-
-    public InlineKeyboardMarkup replacementOptions(Locale locale, int assignmentId, int revision, List<Exercise> options, int requestedPage) {
-        int lastPage = (options.size() - 1) / OPTIONS_PER_PAGE;
-        int page = Math.min(requestedPage, lastPage);
-        int offset = page * OPTIONS_PER_PAGE;
-        String scope = PREFIX + assignmentId + ":" + revision + ":";
-        InlineKeyboardMarkup markup = new InlineKeyboardMarkup();
-        for (Exercise exercise : options.subList(offset, Math.min(offset + OPTIONS_PER_PAGE, options.size()))) {
-            markup.addRow(new InlineKeyboardButton(exercise.getName()).callbackData(scope + "choose:" + exercise.getId()));
+    public InlineKeyboardMarkup workout(Locale locale, WorkoutReview review, int revision) {
+        String scope = PREFIX + review.day().getId() + ":" + revision + ":";
+        InlineKeyboardMarkup buttons = new InlineKeyboardMarkup();
+        if (!review.approved() && review.canApprove()) {
+            buttons.addRow(new InlineKeyboardButton(messages.text(locale, "challenge.review.approve_button")).callbackData(scope + "confirm"));
         }
-        if (page > 0) {
-            markup.addRow(new InlineKeyboardButton(messages.text(locale, "challenge.review.previous_page"))
-                    .callbackData(scope + "page:" + (page - 1)));
+        int number = 1;
+        for (DayExercise entry : review.assignments()) {
+            String name = entry.getExercise().getName();
+            if (!Boolean.TRUE.equals(entry.getExercise().getEnabled())) {
+                name = messages.text(locale, "catalog.inactive_button", name);
+            }
+            String label = messages.text(locale, "challenge.review.edit_slot", number++, name);
+            buttons.addRow(new InlineKeyboardButton(label).callbackData(scope + "edit:" + entry.getId()));
         }
-        if (page < lastPage) {
-            markup.addRow(new InlineKeyboardButton(messages.text(locale, "challenge.review.next_page")).callbackData(scope + "page:" + (page + 1)));
+        if (!review.saying().approved()) {
+            buttons.addRow(new InlineKeyboardButton(messages.text(locale, "challenge.saying.next")).callbackData(scope + "next"));
         }
-        return markup;
+        return buttons;
     }
 }

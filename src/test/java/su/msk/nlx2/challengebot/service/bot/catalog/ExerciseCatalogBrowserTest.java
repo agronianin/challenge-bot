@@ -2,6 +2,7 @@ package su.msk.nlx2.challengebot.service.bot.catalog;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
@@ -26,16 +27,22 @@ import org.mockito.InOrder;
 import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.transaction.support.TransactionTemplate;
 import su.msk.nlx2.challengebot.config.LocalizationProperties;
+import su.msk.nlx2.challengebot.model.DayExercise;
 import su.msk.nlx2.challengebot.model.Exercise;
 import su.msk.nlx2.challengebot.model.ExerciseType;
+import su.msk.nlx2.challengebot.model.ProgramDay;
 import su.msk.nlx2.challengebot.model.TgUser;
 import su.msk.nlx2.challengebot.model.bot.SentMessageInfo;
+import su.msk.nlx2.challengebot.model.message.CatalogPosition;
 import su.msk.nlx2.challengebot.model.type.ConversationStep;
+import su.msk.nlx2.challengebot.model.type.ProgramActionResult;
 import su.msk.nlx2.challengebot.model.type.RepsUnit;
 import su.msk.nlx2.challengebot.model.type.UserRole;
 import su.msk.nlx2.challengebot.repository.ExerciseRepository;
 import su.msk.nlx2.challengebot.repository.ExerciseTypeRepository;
 import su.msk.nlx2.challengebot.service.BotMessages;
+import su.msk.nlx2.challengebot.service.ChallengeReviewService;
+import su.msk.nlx2.challengebot.service.DailyRunner;
 import su.msk.nlx2.challengebot.service.ExerciseAlternativeService;
 import su.msk.nlx2.challengebot.service.bot.MessageSender;
 import su.msk.nlx2.challengebot.service.bot.callback.user.ExerciseCatalogActionHandler;
@@ -49,6 +56,7 @@ class ExerciseCatalogBrowserTest {
     private static final long CHAT_ID = 101L;
     private static final int MENU_ID = 15;
     private static final int EDITOR_ID = 16;
+    private static final int SUMMARY_ID = 17;
     private static final String TYPE = "Balance: равновесие & координация (длинное название для проверки лимита Telegram)";
     private final ExerciseRepository repository = mock(ExerciseRepository.class);
     private final MessageSender sender = mock(MessageSender.class);
@@ -57,6 +65,8 @@ class ExerciseCatalogBrowserTest {
     private final ConversationService conversations = new ConversationService();
     private final CatalogScreen screen = new CatalogScreen(sender, conversations);
     private final ExerciseCatalogBrowser browser = new ExerciseCatalogBrowser(repository, messages, screen, keyboards);
+    private final ChallengeReviewService reviews = mock(ChallengeReviewService.class);
+    private final DailyRunner dailyRunner = mock(DailyRunner.class);
     private final ExerciseCatalogEditor editor = new ExerciseCatalogEditor(
             repository,
             mock(ExerciseTypeRepository.class),
@@ -67,7 +77,9 @@ class ExerciseCatalogBrowserTest {
             new ExerciseEditorKeyboard(messages),
             browser,
             new ExerciseAlternativeService(repository),
-            screen
+            screen,
+            reviews,
+            dailyRunner
     );
     private final ExerciseCatalogActionHandler handler = new ExerciseCatalogActionHandler(browser, editor, conversations);
 
@@ -251,6 +263,141 @@ class ExerciseCatalogBrowserTest {
         );
     }
 
+    // Временная карточка из сводки показывает данные каталога и исходную формулу. При закрытии убирается только её видео.
+    @Test
+    void showsTheFullReviewCardWithoutReplacingTheOpenCatalog() {
+        TgUser admin = user(UserRole.ADMIN);
+        Exercise previous = exercise(13, "Regular exercise", "Legs", true);
+        previous.setFileId("catalog-video");
+        when(repository.findById(13)).thenReturn(Optional.of(previous));
+        when(sender.sendVideo(CHAT_ID, previous, "", "Video is unavailable.")).thenReturn(new SentMessageInfo(25, "catalog-video"));
+        browser.showCard(CHAT_ID, admin, 13);
+
+        Exercise selected = exercise(14, "A < B", "Arms", true);
+        selected.setSelectionGroup("1");
+        selected.setVariantRepsPercent(65);
+        selected.setComment("Do # reps & hold [2*#] seconds.");
+        selected.setFileId("review-video");
+        when(sender.sendVideo(CHAT_ID, selected, "", "Video is unavailable.")).thenReturn(new SentMessageInfo(26, "review-video"));
+        stubEditor();
+        editor.openForReview(admin, reviewAssignment(selected), SUMMARY_ID);
+        ArgumentCaptor<InlineKeyboardMarkup> buttons = ArgumentCaptor.forClass(InlineKeyboardMarkup.class);
+        ArgumentCaptor<String> text = ArgumentCaptor.forClass(String.class);
+        verify(sender).sendTextWithResult(eq(CHAT_ID), text.capture(), buttons.capture());
+        assertThat(text.getValue()).contains(
+                "📄 A &lt; B",
+                "Types: Arms",
+                "Calculation mode: Dynamic",
+                "Difficulty: 4/5",
+                "Do # reps &amp; hold [2*#] seconds.",
+                "Rep adjustment: 65%",
+                "Exercise ID: 14"
+        );
+        assertThat(buttonLabels(buttons.getValue())).contains("Replace exercise", "Rep adjustment (%)", "📝 Description", "← Back to day summary");
+
+        // После просмотра вариантов без замены нужно вернуться к той же карточке без повторной отправки ролика.
+        InOrder sent = inOrder(sender);
+        editor.handle(CHAT_ID, admin, callback(buttons.getValue(), "Replace exercise"));
+        InlineKeyboardMarkup empty = editedKeyboard(sent, EDITOR_ID, null);
+        editor.handle(CHAT_ID, admin, callback(empty, "← Back to exercise"));
+        InlineKeyboardMarkup card = editedKeyboard(sent, EDITOR_ID, null);
+        editor.handle(CHAT_ID, admin, callback(card, "← Back to day summary"));
+        verify(sender).sendVideo(CHAT_ID, selected, "", "Video is unavailable.");
+        verify(sender).deleteMessage(CHAT_ID, EDITOR_ID);
+        verify(sender).deleteMessage(CHAT_ID, 26);
+        verify(sender, never()).deleteMessage(CHAT_ID, 25);
+        verify(sender, never()).deleteMessage(CHAT_ID, MENU_ID);
+        verify(sender, never()).editKeyboard(eq(CHAT_ID), eq(SUMMARY_ID), any());
+        assertThat(screen.isCatalogMessage(CHAT_ID, MENU_ID)).isTrue();
+    }
+
+    // Из списка замен принимается только актуальная страница. Успешная замена закрывает карточку и обновляет сводку этого дня.
+    @Test
+    void rejectsDelayedReplacementAndRefreshesTheDayAfterSelection() {
+        TgUser admin = user(UserRole.ADMIN);
+        List<Exercise> choices = new ArrayList<>();
+        for (int id = 1; id <= 9; id++) {
+            choices.add(exercise(id, "Choice " + id, "Back", true));
+        }
+        when(reviews.replacementOptions(18, 3, admin)).thenReturn(choices);
+        when(dailyRunner.replaceReview(18, 3, 9, admin)).thenReturn(ProgramActionResult.SUCCESS);
+        stubEditor();
+        InOrder sent = inOrder(sender);
+        editor.openForReview(admin, reviewAssignment(exercise(14, "Original", "Back", true)), SUMMARY_ID);
+        editor.handle(CHAT_ID, admin, callback(openedEditor(sent), "Replace exercise"));
+        InlineKeyboardMarkup first = editedKeyboard(sent, EDITOR_ID, null);
+        editor.handle(CHAT_ID, admin, callback(first, "Next →"));
+        InlineKeyboardMarkup last = editedKeyboard(sent, EDITOR_ID, null);
+
+        // Старая кнопка могла прийти из очереди Telegram уже после перелистывания.
+        editor.handle(CHAT_ID, admin, callback(first, "Choice 1"));
+        verify(dailyRunner, never()).replaceReview(anyInt(), anyInt(), anyInt(), any());
+        assertThat(buttonLabels(last)).contains("Choice 9", "← Previous").doesNotContain("Choice 1");
+        editor.handle(CHAT_ID, admin, callback(last, "Choice 9"));
+        verify(dailyRunner).refreshExercisePreviews(19);
+        verify(sender).deleteMessage(CHAT_ID, EDITOR_ID);
+        assertThat(conversations.find(CHAT_ID)).isEmpty();
+    }
+
+    // Публикация сводки закрывает именно её открытый редактор со всеми частями длинной карточки и запросом ответа.
+    @Test
+    void discardsOnlyTheEditedSummaryAndRestoresCatalogSearch() {
+        TgUser admin = user(UserRole.ADMIN);
+        CatalogPosition position = new CatalogPosition("all", 2);
+        conversations.start(CHAT_ID, ConversationStep.CATALOG_SEARCH).setCatalogSearchPosition(position);
+        Exercise selected = exercise(14, "Long description", "Arms", true);
+        selected.setComment("🧗".repeat(2200));
+        selected.setFileId("review-video");
+        when(sender.sendVideo(CHAT_ID, selected, "", "Video is unavailable.")).thenReturn(new SentMessageInfo(25, "review-video"));
+        when(sender.sendTextWithResult(eq(CHAT_ID), anyString())).thenReturn(new SentMessageInfo(26, null));
+        when(sender.sendTextWithResult(eq(CHAT_ID), anyString(), any(ForceReply.class))).thenReturn(new SentMessageInfo(27, null));
+        stubEditor();
+        InOrder sent = inOrder(sender);
+        editor.openForReview(admin, reviewAssignment(selected), SUMMARY_ID);
+        sent.verify(sender).sendTextWithResult(eq(CHAT_ID), anyString());
+        editor.handle(CHAT_ID, admin, callback(openedEditor(sent), "📝 Description"));
+
+        // Публикация другой сводки не должна закрыть текущий запрос, а повторное закрытие не удаляет сообщения дважды.
+        screen.discardReview(CHAT_ID, SUMMARY_ID + 1);
+        assertThat(screen.hasEditor(CHAT_ID)).isTrue();
+        screen.discardReview(CHAT_ID, SUMMARY_ID);
+        screen.discardReview(CHAT_ID, SUMMARY_ID);
+        for (int id : List.of(25, 26, 27, EDITOR_ID)) {
+            verify(sender).deleteMessage(CHAT_ID, id);
+        }
+        assertThat(screen.hasEditor(CHAT_ID)).isFalse();
+        assertThat(conversations.find(CHAT_ID).orElseThrow().getCatalogSearchPosition()).isEqualTo(position);
+    }
+
+    // При отказе Telegram показать кнопки бот убирает уже отправленное видео и оставляет доступной исходную сводку.
+    @Test
+    void removesTemporaryVideoIfTheReviewCardCannotBeDelivered() {
+        Exercise selected = exercise(14, "Original", "Back", true);
+        selected.setFileId("review-video");
+        when(sender.sendVideo(CHAT_ID, selected, "", "Video is unavailable.")).thenReturn(new SentMessageInfo(25, "review-video"));
+        when(sender.sendTextWithResult(eq(CHAT_ID), anyString(), any(InlineKeyboardMarkup.class))).thenReturn(new SentMessageInfo(null, null));
+
+        editor.openForReview(user(UserRole.ADMIN), reviewAssignment(selected), SUMMARY_ID);
+
+        // Недоставленная карточка не должна перехватывать сообщения пользователя.
+        assertThat(conversations.find(CHAT_ID)).isEmpty();
+        verify(sender).deleteMessage(CHAT_ID, 25);
+        verify(sender, never()).clearInlineKeyboard(CHAT_ID, SUMMARY_ID);
+        verify(sender, never()).deleteMessage(CHAT_ID, SUMMARY_ID);
+    }
+
+    private DayExercise reviewAssignment(Exercise exercise) {
+        ProgramDay day = new ProgramDay();
+        day.setId(19);
+        DayExercise assignment = new DayExercise();
+        assignment.setId(18);
+        assignment.setReviewRevision(3);
+        assignment.setExercise(exercise);
+        assignment.setProgramDay(day);
+        when(reviews.currentEdit(any())).thenReturn(Optional.of(assignment));
+        return assignment;
+    }
+
     private void stubEditor() {
         when(sender.sendTextWithResult(eq(CHAT_ID), anyString(), any(InlineKeyboardMarkup.class))).thenReturn(new SentMessageInfo(EDITOR_ID, null));
         when(sender.editText(eq(CHAT_ID), eq(EDITOR_ID), anyString(), any(InlineKeyboardMarkup.class))).thenReturn(true);
@@ -289,6 +436,7 @@ class ExerciseCatalogBrowserTest {
 
     private TgUser user(UserRole role) {
         TgUser user = new TgUser();
+        user.setId(1);
         user.setRole(role);
         user.setLocale(Locale.ENGLISH);
         user.setTgId(CHAT_ID);

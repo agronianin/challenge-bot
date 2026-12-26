@@ -20,9 +20,17 @@
         WHERE user_id = #{userId} AND exercise_id = #{exerciseId}
     </select>
 
-    <insert id="issue">
-        INSERT INTO exercise_preference (user_id, exercise_id, assignment_id)
-        SELECT p.user_id, exercise.id, e.id
+    <select id="activeDay" resultType="int">
+        SELECT d.id
+        FROM day_exercise a
+        JOIN program_day d ON d.id = a.program_day_id
+        JOIN program p ON p.id = d.program_id
+        JOIN program_participant pp ON pp.program_id = p.id AND pp.user_id = #{userId}
+        WHERE a.id = #{assignmentId} AND pp.active = 1 AND d.status = 'published'
+          AND (p.rest_day_frequency = 0 OR d.day_index % (p.rest_day_frequency + 1) != 0)
+    </select>
+
+    <sql id="availableForAssignment">
         FROM day_exercise e
         JOIN program_day d ON d.id = e.program_day_id
         JOIN program_participant p ON p.program_id = d.program_id
@@ -37,6 +45,16 @@
                 WHERE pref.user_id = p.user_id AND pref.exercise_id = exercise.id
                     AND previous.program_day_id = d.id AND previous.id &lt;&gt; e.id
             )
+    </sql>
+
+    <select id="canIssue" resultType="boolean">
+        SELECT EXISTS (SELECT 1 <include refid="availableForAssignment"/>)
+    </select>
+
+    <insert id="issue">
+        INSERT INTO exercise_preference (user_id, exercise_id, assignment_id)
+        SELECT p.user_id, exercise.id, e.id
+        <include refid="availableForAssignment"/>
         ON CONFLICT (user_id, exercise_id) DO UPDATE SET
             assignment_id = excluded.assignment_id,
             rated = CASE WHEN exercise_preference.assignment_id = excluded.assignment_id THEN exercise_preference.rated ELSE 0 END,

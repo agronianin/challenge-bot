@@ -14,6 +14,7 @@ import su.msk.nlx2.challengebot.model.Exercise;
 import su.msk.nlx2.challengebot.model.ExerciseType;
 import su.msk.nlx2.challengebot.model.TgUser;
 import su.msk.nlx2.challengebot.model.message.CatalogPosition;
+import su.msk.nlx2.challengebot.model.message.ExerciseEditState;
 import su.msk.nlx2.challengebot.model.type.RepsUnit;
 import su.msk.nlx2.challengebot.repository.ExerciseRepository;
 import su.msk.nlx2.challengebot.service.BotMessages;
@@ -122,7 +123,7 @@ public class ExerciseCatalogBrowser {
             );
             return;
         }
-        boolean hasVideo = hasText(exercise.getFileId()) || hasText(exercise.getVideoPath());
+        boolean hasVideo = hasVideo(exercise);
         String unavailable = botMessages.text(locale, "catalog.video_unavailable");
         if (!hasVideo) {
             screen.clearVideo(chatId);
@@ -133,7 +134,27 @@ public class ExerciseCatalogBrowser {
         if (!hasVideo) {
             text += "\n" + unavailable;
         }
-        sendCardText(chatId, text, keyboardFactory.card(locale, admin, exerciseId, position.type(), position.page()));
+        List<String> parts = cardParts(text);
+        InlineKeyboardMarkup keyboard = keyboardFactory.card(locale, admin, exerciseId, position.type(), position.page());
+        screen.show(chatId, parts.getFirst(), keyboard, parts.subList(1, parts.size()));
+    }
+
+    void showReviewCard(long chatId, Locale locale, ExerciseEditState state, String note, InlineKeyboardMarkup keyboard) {
+        Exercise exercise = state.exercise();
+        String unavailable = botMessages.text(locale, "catalog.video_unavailable");
+        boolean video = hasVideo(exercise);
+        if (video) {
+            exerciseRepository.cacheVideoFileId(exercise, screen.showReviewVideo(chatId, state, unavailable));
+        }
+        String text = cardText(exercise, locale, true);
+        if (!video) {
+            text += "\n" + unavailable;
+        }
+        screen.showEditor(chatId, state, cardParts(text + "\n\n" + note), keyboard);
+    }
+
+    private boolean hasVideo(Exercise exercise) {
+        return hasText(exercise.getFileId()) || hasText(exercise.getVideoPath());
     }
 
     private String cardText(Exercise exercise, Locale locale, boolean admin) {
@@ -171,7 +192,7 @@ public class ExerciseCatalogBrowser {
         return text;
     }
 
-    private void sendCardText(long chatId, String text, InlineKeyboardMarkup keyboard) {
+    private List<String> cardParts(String text) {
         List<String> parts = new ArrayList<>();
         int start = 0;
         while (text.length() - start > MESSAGE_SIZE) {
@@ -183,7 +204,7 @@ public class ExerciseCatalogBrowser {
             start = end;
         }
         parts.add(escape(text.substring(start)));
-        screen.show(chatId, parts.getFirst(), keyboard, parts.subList(1, parts.size()));
+        return parts;
     }
 
     private List<Exercise> visibleExercises(boolean admin) {

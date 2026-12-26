@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="su.msk.nlx2.challengebot.repository.PersonalDayCardRepository">
+    <select id="find" resultType="su.msk.nlx2.challengebot.model.PersonalDayCard">
+        SELECT message_id, body_html FROM personal_day_card
+        WHERE program_day_id = #{dayId} AND user_id = #{userId}
+    </select>
+
+    <insert id="save">
+        INSERT INTO personal_day_card (program_day_id, user_id, message_id, body_html)
+        VALUES (#{dayId}, #{userId}, #{card.messageId}, #{card.bodyHtml})
+        ON CONFLICT(program_day_id, user_id) DO UPDATE SET message_id = excluded.message_id, body_html = excluded.body_html
+    </insert>
+
+    <select id="ratings" resultType="su.msk.nlx2.challengebot.model.ExerciseRating">
+        SELECT a.id AS assignment_id, r.exercise_id, r.exercise_name, r.choice, r.replacement_name
+        FROM exercise_rating r JOIN day_exercise a ON a.id = r.day_exercise_id
+        WHERE a.program_day_id = #{dayId} AND r.user_id = #{userId}
+        UNION ALL
+        SELECT a.id, e.id, e.name, CASE WHEN pref.alternative_open = 1 THEN 'offer' END, NULL
+        FROM exercise_preference pref
+        JOIN day_exercise a ON a.id = pref.assignment_id
+        JOIN exercise e ON e.id = pref.exercise_id
+        WHERE a.program_day_id = #{dayId} AND pref.user_id = #{userId} AND (pref.rated = 0 OR pref.alternative_open = 1)
+        ORDER BY assignment_id
+    </select>
+
+    <insert id="recordRating">
+        INSERT INTO exercise_rating (day_exercise_id, user_id, exercise_id, exercise_name, choice, replacement_name)
+        SELECT #{assignmentId}, #{userId}, e.id, e.name, #{choice}, alt.name
+        FROM exercise_preference pref JOIN exercise e ON e.id = pref.exercise_id
+        LEFT JOIN exercise alt ON alt.id = pref.replacement_id
+        WHERE pref.user_id = #{userId} AND pref.exercise_id = #{exerciseId} AND pref.assignment_id = #{assignmentId}
+        ON CONFLICT(day_exercise_id, user_id, exercise_id) DO UPDATE SET choice = excluded.choice, replacement_name = excluded.replacement_name
+    </insert>
+
+    <update id="recordReplacement">
+        UPDATE exercise_rating SET replacement_message_id = #{messageId}
+        WHERE day_exercise_id = #{assignmentId} AND user_id = #{userId} AND exercise_id = #{exerciseId}
+    </update>
+
+    <select id="replacementMessage" resultType="int">
+        SELECT r.replacement_message_id
+        FROM exercise_rating r
+        JOIN exercise_preference pref ON pref.assignment_id = r.day_exercise_id AND pref.user_id = r.user_id AND pref.exercise_id = r.exercise_id
+        WHERE r.day_exercise_id = #{assignmentId} AND r.user_id = #{userId} AND pref.replacement_id = #{exerciseId}
+    </select>
+</mapper>

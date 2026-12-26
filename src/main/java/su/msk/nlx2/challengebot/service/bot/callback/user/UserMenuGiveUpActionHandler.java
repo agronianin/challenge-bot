@@ -17,6 +17,6 @@ public class UserMenuGiveUpActionHandler extends UserMenuActionHandler {
 
     @Override
     public void handle(UserMenuActionContext context) {
-        privateChatUpdateHandler.giveUp(context.privateChatId(), context.user());
+        privateChatUpdateHandler.giveUp(context.privateChatId(), context.messageId(), context.user());
     }
 }

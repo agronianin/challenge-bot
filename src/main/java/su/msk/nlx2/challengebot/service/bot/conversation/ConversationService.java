@@ -26,6 +26,10 @@ public class ConversationService {
         sessions.computeIfPresent(tgUserId, (id, session) -> session.getStep() == step ? null : session);
     }
 
+    public boolean clear(long tgUserId, ConversationSession expected) {
+        return sessions.remove(tgUserId, expected);
+    }
+
     public void clear(long tgUserId) {
         sessions.remove(tgUserId);
     }

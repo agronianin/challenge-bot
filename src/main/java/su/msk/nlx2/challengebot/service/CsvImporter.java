@@ -15,7 +15,6 @@ import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import su.msk.nlx2.challengebot.model.Exercise;
 import su.msk.nlx2.challengebot.model.ExerciseType;
 import su.msk.nlx2.challengebot.model.csv.ExerciseCsvImportResult;
@@ -41,9 +40,13 @@ public class CsvImporter {
 
     private final ExerciseRepository exerciseRepository;
     private final ExerciseTypeRepository exerciseTypeRepository;
+    private final DailyRunner dailyRunner;
 
-    @Transactional
     public ExerciseCsvImportResult importExercises(Path csvPath) {
+        return dailyRunner.updateCatalog(() -> importRows(csvPath));
+    }
+
+    private ExerciseCsvImportResult importRows(Path csvPath) {
         int createdCount = 0;
         int updatedCount = 0;
         try (

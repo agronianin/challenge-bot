@@ -91,6 +91,9 @@ public class DaySayingService {
         }
         if (messageId != null) {
             sayings.recordPreview(day.getId(), admin.getId(), new DaySayingPreview(messageId, choice.revision(), choice.approved()));
+            if (previous != null && previous.messageId() != messageId && !sender.deleteMessage(admin.getTgId(), previous.messageId())) {
+                sender.clearInlineKeyboard(admin.getTgId(), previous.messageId());
+            }
         }
     }
 }

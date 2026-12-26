@@ -36,10 +36,13 @@ import su.msk.nlx2.challengebot.model.type.UserRole;
 import su.msk.nlx2.challengebot.repository.ExerciseRepository;
 import su.msk.nlx2.challengebot.repository.ExerciseTypeRepository;
 import su.msk.nlx2.challengebot.service.BotMessages;
+import su.msk.nlx2.challengebot.service.ChallengeReviewService;
+import su.msk.nlx2.challengebot.service.DailyRunner;
 import su.msk.nlx2.challengebot.service.ExerciseAlternativeService;
 import su.msk.nlx2.challengebot.service.bot.MessageSender;
 import su.msk.nlx2.challengebot.service.bot.callback.user.ExerciseCatalogActionHandler;
 import su.msk.nlx2.challengebot.service.bot.conversation.ConversationService;
+import su.msk.nlx2.challengebot.service.bot.keyboard.ChallengeReviewKeyboard;
 import su.msk.nlx2.challengebot.service.bot.keyboard.ExerciseCatalogKeyboardFactory;
 import su.msk.nlx2.challengebot.service.bot.keyboard.ExerciseEditorKeyboard;
 import su.msk.nlx2.challengebot.service.bot.keyboard.UserKeyboardFactory;
@@ -67,7 +70,10 @@ class ExerciseCatalogBrowserTest {
             new ExerciseEditorKeyboard(messages),
             browser,
             new ExerciseAlternativeService(repository),
-            screen
+            screen,
+            mock(ChallengeReviewService.class),
+            mock(DailyRunner.class),
+            new ChallengeReviewKeyboard(messages)
     );
     private final ExerciseCatalogActionHandler handler = new ExerciseCatalogActionHandler(browser, editor, conversations);
 

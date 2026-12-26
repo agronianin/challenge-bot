@@ -10,6 +10,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import su.msk.nlx2.challengebot.model.Exercise;
 import su.msk.nlx2.challengebot.model.bot.SentMessageInfo;
+import su.msk.nlx2.challengebot.model.message.ConversationSession;
 import su.msk.nlx2.challengebot.model.type.ConversationStep;
 import su.msk.nlx2.challengebot.service.bot.MessageSender;
 import su.msk.nlx2.challengebot.service.bot.conversation.ConversationService;
@@ -35,11 +36,13 @@ public class CatalogScreen {
 
     void show(long chatId, String html, InlineKeyboardMarkup keyboard, List<String> details) {
         Screen screen = screens.computeIfAbsent(chatId, ignored -> new Screen());
-        Integer messageId = showMessage(chatId, screen.messageId, html, keyboard);
+        Integer messageId = showMessage(chatId, screen.messageId, html, screen.temporaryKeyboard == null ? keyboard : screen.temporaryKeyboard);
         if (messageId == null) {
             return;
         }
         screen.messageId = messageId;
+        screen.html = html;
+        screen.keyboard = keyboard;
         if (!screen.details.equals(details)) {
             screen.detailIds.forEach(id -> sender.deleteMessage(chatId, id));
             screen.detailIds.clear();
@@ -66,12 +69,50 @@ public class CatalogScreen {
         return screen != null && messageId != null && messageId.equals(screen.editorMessageId);
     }
 
+    boolean hasEditor(long chatId) {
+        Screen screen = screens.get(chatId);
+        return screen != null && screen.editorMessageId != null;
+    }
+
+    public boolean isCatalogMessage(long chatId, Integer messageId) {
+        Screen screen = screens.get(chatId);
+        return screen != null && messageId != null && messageId.equals(screen.messageId);
+    }
+
+    void suspendCard(long chatId, InlineKeyboardMarkup navigation) {
+        Screen screen = screens.get(chatId);
+        if (screen != null && screen.editorMessageId != null && screen.messageId != null && screen.keyboard != null
+                && sender.editKeyboard(chatId, screen.messageId, navigation)) {
+            screen.temporaryKeyboard = navigation;
+        }
+    }
+
+    public void discardReview(long chatId, int assignmentId) {
+        ConversationSession session = conversations.find(chatId).orElse(null);
+        if (session == null || session.getReviewEdit() == null || session.getReviewEdit().assignmentId() != assignmentId) {
+            return;
+        }
+        if (conversations.clear(chatId, session)) {
+            Integer prompt = session.getExerciseEdit().promptMessageId();
+            if (prompt != null) {
+                sender.deleteMessage(chatId, prompt);
+            }
+            closeEditor(chatId);
+        }
+    }
+
     void closeEditor(long chatId) {
         Screen screen = screens.get(chatId);
         if (screen != null) {
             Integer editorMessageId = screen.editorMessageId;
             screen.editorMessageId = null;
             retire(chatId, editorMessageId);
+            if (screen.temporaryKeyboard != null) {
+                screen.temporaryKeyboard = null;
+                if (!sender.editKeyboard(chatId, screen.messageId, screen.keyboard)) {
+                    show(chatId, screen.html, screen.keyboard, screen.details);
+                }
+            }
         }
     }
 
@@ -138,6 +179,9 @@ public class CatalogScreen {
 
     private static class Screen {
         private Integer messageId;
+        private String html;
+        private InlineKeyboardMarkup keyboard;
+        private InlineKeyboardMarkup temporaryKeyboard;
         private Integer editorMessageId;
         private String searchQuery;
         private Preview preview;

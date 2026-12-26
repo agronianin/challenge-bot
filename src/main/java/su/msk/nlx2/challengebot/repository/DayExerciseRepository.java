@@ -1,12 +1,17 @@
 package su.msk.nlx2.challengebot.repository;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import org.apache.ibatis.annotations.MapKey;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.springframework.transaction.annotation.Transactional;
 import su.msk.nlx2.challengebot.model.DayExercise;
+import su.msk.nlx2.challengebot.model.DayExercisePreview;
 import su.msk.nlx2.challengebot.model.PastExercise;
+import su.msk.nlx2.challengebot.model.ReviewSource;
+import su.msk.nlx2.challengebot.model.bot.ReviewMessage;
 
 @Mapper
 public interface DayExerciseRepository {
@@ -22,9 +27,17 @@ public interface DayExerciseRepository {
 
     int approveForReview(@Param("id") int id, @Param("revision") int revision);
 
-    boolean previewDelivered(@Param("dayExerciseId") int dayExerciseId, @Param("userId") int userId, @Param("revision") int revision);
+    @MapKey("dayExerciseId")
+    Map<Integer, ReviewSource> findReviewSources();
 
-    void recordPreviewDelivery(@Param("dayExerciseId") int dayExerciseId, @Param("userId") int userId, @Param("revision") int revision);
+    int renewReview(@Param("id") int id, @Param("revision") int revision);
+
+    @MapKey("dayExerciseId")
+    Map<Integer, DayExercisePreview> findPreviews(@Param("dayId") int dayId, @Param("userId") int userId);
+
+    int recordPreviewDelivery(@Param("userId") int userId, @Param("preview") DayExercisePreview preview);
+
+    List<ReviewMessage> findReviewMessages(@Param("programId") int programId, @Param("dayId") Integer dayId);
 
     void deleteByProgramDay_Program_Id(Integer programId);
 

@@ -18,5 +18,16 @@ public enum ConversationStep {
     CREATE_CHALLENGE_AWAIT_REST_DAY_FREQUENCY,
     CREATE_CHALLENGE_AWAIT_DAILY_GROWTH,
     CREATE_CHALLENGE_AWAIT_REST_ROLLBACK,
-    CREATE_CHALLENGE_AWAIT_CONFIRMATION
+    CREATE_CHALLENGE_AWAIT_CONFIRMATION;
+
+    public boolean requiresAdmin() {
+        return switch (this) {
+            case AWAIT_MAX_PULL_UPS, AWAIT_MAX_PUSH_UPS, AWAIT_REMINDER_TIME, CATALOG_SEARCH -> false;
+            default -> true;
+        };
+    }
+
+    public boolean usesReplyKeyboard() {
+        return this != CATALOG_SEARCH && this != EXERCISE_EDIT;
+    }
 }

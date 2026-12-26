@@ -16,7 +16,7 @@ public class ChallengeSummaryBuilder {
         return botMessages.text(
                 locale,
                 "challenge.create.summary",
-                session.getChatTitle(),
+                BotMessages.escapeHtml(session.getChatTitle()),
                 session.getStartDate(),
                 session.getDaysTotal(),
                 session.getPostTime(),

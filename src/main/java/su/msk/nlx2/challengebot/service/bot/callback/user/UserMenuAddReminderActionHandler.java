@@ -17,6 +17,6 @@ public class UserMenuAddReminderActionHandler extends UserMenuActionHandler {
 
     @Override
     public void handle(UserMenuActionContext context) {
-        privateChatUpdateHandler.startAddReminder(context.privateChatId(), context.user());
+        privateChatUpdateHandler.startAddReminder(context.privateChatId(), context.messageId(), context.user());
     }
 }

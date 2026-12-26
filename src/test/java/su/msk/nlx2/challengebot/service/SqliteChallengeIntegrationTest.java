@@ -362,7 +362,8 @@ class SqliteChallengeIntegrationTest {
         assertThat(dayExercises.findByProgramDay_IdOrderById(day.getId())).extracting(link -> link.getId()).containsExactly(firstExerciseLink);
     }
 
-    // За сутки оба администратора получают личный расчёт. Замена снимает подтверждение, а прежние кнопки теряют силу.
+    // Администраторы получают личный расчёт с поправкой на вариант, участнику уходит та же норма.
+    // Замена снимает подтверждение, а прежние кнопки теряют силу.
     // Планировщик повторяет неудачную доставку и публикует день после срока, только когда подтверждены все актуальные версии.
     @Test
     void previewsPersonalExercisesAndPublishesOnlyTheApprovedVersions() {
@@ -375,6 +376,9 @@ class SqliteChallengeIntegrationTest {
         day.setDate(day.getDate().plusDays(2));
         days.save(day);
         int programId = program.getId();
+        Exercise main = exercises.findByName(EXERCISE_NAME).orElseThrow();
+        main.setVariantRepsPercent(60);
+        exercises.save(main);
         Exercise regular = saveSelectionExercise("Дополнительное движение", null);
         Exercise replacement = saveSelectionExercise("Другое движение", null);
         replacement.setComment("Finish with [2*#] reps.");
@@ -402,8 +406,9 @@ class SqliteChallengeIntegrationTest {
         when(telegram.editText(anyLong(), anyInt(), anyString(), any())).thenReturn(true);
         when(telegram.sendVideo(anyLong(), any(), anyString(), anyString(), any(InlineKeyboardMarkup.class)))
                 .thenReturn(new SentMessageInfo(25, null));
-        String ownerCaption = "<b>" + EXERCISE_NAME + "</b>\nCount: 9 reps";
-        String secondCaption = "<b>" + EXERCISE_NAME + "</b>\nCount: 27 reps";
+        // Для максимумов 6 и 18 один коэффициент варианта даёт разные персональные нормы.
+        String ownerCaption = "<b>" + EXERCISE_NAME + "</b>\nCount: 5 reps";
+        String secondCaption = "<b>" + EXERCISE_NAME + "</b>\nCount: 16 reps";
         when(telegram.sendVideo(eq(second.getTgId()), any(), eq(secondCaption), eq(secondCaption), any(InlineKeyboardMarkup.class)))
                 .thenReturn(new SentMessageInfo(null, null), new SentMessageInfo(26, null));
 
@@ -757,6 +762,43 @@ class SqliteChallengeIntegrationTest {
         assertThat(exercises.findById(exercise.getId()).orElseThrow().getDifficulty()).isEqualTo(3);
         editor.handle(FIRST_USER, user, keyboard.getValue().inlineKeyboard()[0][4].callbackData());
         assertThat(exercises.findById(exercise.getId()).orElseThrow().getDifficulty()).isEqualTo(5);
+    }
+
+    // Администратор задаёт положительный процент. Старый CSV и пустой столбец сохраняют его, явный процент обновляет.
+    @Test
+    void editsVariantRepsPercentAndPreservesItOnLegacyImport() throws IOException {
+        stubSuccessfulCatalogScreen();
+        String header = "name,type_name,base_reps,is_static_reps,static_reps,selection_group";
+        String row = "Towel pull-up,Arms,10,false,0,1";
+        Path csv = databaseDirectory.resolve("variant-reps.csv");
+        Files.writeString(csv, header + "\n" + row + "\n");
+        csvImporter.importExercises(csv);
+        Exercise exercise = exercises.findByName("Towel pull-up").orElseThrow();
+        assertThat(exercise.getVariantRepsPercent()).isEqualTo(100);
+
+        TgUser user = addAdmin(FIRST_USER);
+        user.setLocale(Locale.ENGLISH);
+        when(telegram.sendTextWithResult(eq(FIRST_USER), anyString(), any(ForceReply.class))).thenReturn(new SentMessageInfo(62, null));
+        editor.handle(FIRST_USER, user, "xed:open:" + exercise.getId());
+        ExerciseEditState menu = conversations.find(FIRST_USER).orElseThrow().getExerciseEdit();
+        editor.handle(FIRST_USER, user, "xed:" + menu.token() + ":variant_reps_percent");
+
+        Message message = mock(Message.class);
+        Message reply = mock(Message.class);
+        when(message.replyToMessage()).thenReturn(reply);
+        when(reply.messageId()).thenReturn(62);
+        editor.handleInput(new MessageHandlerContext(FIRST_USER, FIRST_USER, message, "0", Locale.ENGLISH, true, false));
+        assertThat(exercises.findById(exercise.getId()).orElseThrow().getVariantRepsPercent()).isEqualTo(100);
+        editor.handleInput(new MessageHandlerContext(FIRST_USER, FIRST_USER, message, "60", Locale.ENGLISH, true, false));
+
+        // Повторный импорт той же карточки не стирает настройку, сделанную в Telegram.
+        csvImporter.importExercises(csv);
+        Files.writeString(csv, header + ",variant_reps_percent\n" + row + ",\n");
+        csvImporter.importExercises(csv);
+        assertThat(exercises.findById(exercise.getId()).orElseThrow().getVariantRepsPercent()).isEqualTo(60);
+        Files.writeString(csv, header + ",variant_reps_percent\n" + row + ",70\n");
+        csvImporter.importExercises(csv);
+        assertThat(exercises.findById(exercise.getId()).orElseThrow().getVariantRepsPercent()).isEqualTo(70);
     }
 
     // Редактор отклоняет ссылку на себя, сохраняет подходящую замену, а повторный CSV-импорт сохраняет эту связь.

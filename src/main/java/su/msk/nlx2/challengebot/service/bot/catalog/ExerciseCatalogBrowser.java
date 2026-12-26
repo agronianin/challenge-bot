@@ -155,6 +155,9 @@ public class ExerciseCatalogBrowser {
                 valueOrDash(exercise.getComment()),
                 exercise.getDifficulty()
         );
+        if (exercise.isMainExercise()) {
+            text += "\n" + botMessages.text(locale, "catalog.variant_reps_percent", Integer.toString(exercise.getVariantRepsPercent()));
+        }
         if (admin) {
             text += "\n" + botMessages.text(
                     locale,

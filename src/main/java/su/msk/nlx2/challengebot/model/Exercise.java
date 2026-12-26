@@ -26,6 +26,8 @@ public class Exercise {
 
     private Integer baseReps;
 
+    private int variantRepsPercent = 100;
+
     private Boolean staticReps = false;
 
     private Integer staticRepsValue = 0;
@@ -50,6 +52,11 @@ public class Exercise {
 
     public String normalizedSelectionGroup() {
         return selectionGroup == null || selectionGroup.isBlank() ? null : selectionGroup.trim();
+    }
+
+    public boolean isMainExercise() {
+        String group = normalizedSelectionGroup();
+        return PULL_UPS_GROUP.equals(group) || PUSH_UPS_GROUP.equals(group);
     }
 
     public static boolean isBuiltInAlternativeGroup(String group) {

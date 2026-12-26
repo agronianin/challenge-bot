@@ -13,6 +13,7 @@ public enum ExerciseEditField {
     COMMENT("comment", Exercise::getComment),
     DIFFICULTY("difficulty", Exercise::getDifficulty),
     BASE(null, Exercise::getDynamicBaseReps),
+    VARIANT_REPS_PERCENT("variant_reps_percent", Exercise::getVariantRepsPercent),
     FIXED(null, Exercise::getStaticRepsValue),
     MODE(null, null),
     UNIT("reps_unit", Exercise::getRepsUnit),
@@ -38,6 +39,7 @@ public enum ExerciseEditField {
     public boolean isAvailable(Exercise exercise) {
         return switch (this) {
             case BASE -> !Boolean.TRUE.equals(exercise.getStaticReps());
+            case VARIANT_REPS_PERCENT -> exercise.isMainExercise();
             case FIXED -> Boolean.TRUE.equals(exercise.getStaticReps());
             case NEW_TYPE, DELETE -> false;
             default -> true;
